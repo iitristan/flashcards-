@@ -33,7 +33,14 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
-  ChevronsRight
+  ChevronsRight,
+  Brain,
+  Calculator,
+  Eye,
+  Dna,
+  Zap,
+  Users,
+  FlaskConical
 } from 'lucide-react';
 import { useNutriStore } from '@/lib/store/useNutriStore';
 import {
@@ -44,7 +51,8 @@ import {
   Flashcard,
   getCardProgressInfo
 } from '@/types';
-import { resolveCardSubject } from '@/lib/services/boardReadinessService';
+import { resolveCardSubject, resolveNmatCardSubject } from '@/lib/services/boardReadinessService';
+import { isNmatDeck } from '@/types/nmat';
 import { cleanRawHtml } from '@/components/study/FormattedCardText';
 import { CompactCardText } from '@/components/study/CompactCardText';
 import { cleanOptionLabel } from '@/lib/importers/anki/ankiConverter';
@@ -53,7 +61,9 @@ import { toast } from 'sonner';
 export const CardFilterManager: React.FC = () => {
   const {
     decks,
+    currentTrack,
     cardGroupFilters,
+    nmatGroupFilters,
     updateGroupFilterConfig,
     updatePracticeAreaName,
     deletePracticeArea,
@@ -68,8 +78,15 @@ export const CardFilterManager: React.FC = () => {
     updateCard
   } = useNutriStore();
 
-  const groupKeys = useMemo(() => Object.keys(cardGroupFilters), [cardGroupFilters]);
-  const [selectedGroupId, setSelectedGroupId] = useState<string>(groupKeys[0] || 'nbcd');
+  const isNmat = currentTrack === 'NMAT';
+  const activeGroupFilters = isNmat ? nmatGroupFilters : cardGroupFilters;
+  const trackDecks = useMemo(
+    () => decks.filter((d) => isNmat ? isNmatDeck(d) : !isNmatDeck(d)),
+    [decks, isNmat]
+  );
+
+  const groupKeys = useMemo(() => Object.keys(activeGroupFilters), [activeGroupFilters]);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(groupKeys[0] || (isNmat ? 'verb' : 'nbcd'));
 
   // Practice area renaming state
   const [isEditingGroupName, setIsEditingGroupName] = useState(false);
@@ -105,15 +122,15 @@ export const CardFilterManager: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
-  // Ensure selectedGroupId is valid
+  // Ensure selectedGroupId is valid whenever track or groups change
   useEffect(() => {
-    if (selectedGroupId !== 'unassigned' && !cardGroupFilters[selectedGroupId]) {
+    if (selectedGroupId !== 'unassigned' && !activeGroupFilters[selectedGroupId]) {
       setSelectedGroupId(groupKeys[0] || 'unassigned');
     }
-  }, [selectedGroupId, cardGroupFilters, groupKeys]);
+  }, [selectedGroupId, activeGroupFilters, groupKeys]);
 
   const activeGroup: CardGroupFilterConfig | undefined =
-    selectedGroupId !== 'unassigned' ? cardGroupFilters[selectedGroupId] : undefined;
+    selectedGroupId !== 'unassigned' ? activeGroupFilters[selectedGroupId] : undefined;
 
   // Map icons
   const getGroupIcon = (iconName: string) => {
@@ -128,6 +145,22 @@ export const CardFilterManager: React.FC = () => {
         return <Heart className="w-4 h-4" />;
       case 'Apple':
         return <Apple className="w-4 h-4" />;
+      case 'BookOpen':
+        return <BookOpen className="w-4 h-4" />;
+      case 'Brain':
+        return <Brain className="w-4 h-4" />;
+      case 'Calculator':
+        return <Calculator className="w-4 h-4" />;
+      case 'Eye':
+        return <Eye className="w-4 h-4" />;
+      case 'Dna':
+        return <Dna className="w-4 h-4" />;
+      case 'Zap':
+        return <Zap className="w-4 h-4" />;
+      case 'Users':
+        return <Users className="w-4 h-4" />;
+      case 'FlaskConical':
+        return <FlaskConical className="w-4 h-4" />;
       default:
         return <Layers className="w-4 h-4" />;
     }
@@ -138,6 +171,9 @@ export const CardFilterManager: React.FC = () => {
     if (card.unassigned) return false;
     if (card.practiceAreaId) {
       return card.practiceAreaId === group.id;
+    }
+    if (group.nmatSubject) {
+      return resolveNmatCardSubject(card, deckCategory) === group.nmatSubject;
     }
     if (group.ndleSubject) {
       const resolved = resolveCardSubject(card, deckCategory);
@@ -160,15 +196,15 @@ export const CardFilterManager: React.FC = () => {
     if (card.practiceAreaId) {
       return groupKeys.includes(card.practiceAreaId);
     }
-    return groupKeys.some(k => cardGroupFilters[k] && isCardInGroup(card, deckCategory, cardGroupFilters[k]));
+    return groupKeys.some(k => activeGroupFilters[k] && isCardInGroup(card, deckCategory, activeGroupFilters[k]));
   };
 
-  // 1. Gather all cards that belong to active group
+  // 1. Gather all cards that belong to active group (strictly scoped to active track)
   const allGroupCards: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = useMemo(() => {
     if (!activeGroup) return [];
     const list: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = [];
 
-    for (const deck of decks) {
+    for (const deck of trackDecks) {
       for (const card of deck.cards || []) {
         if (isCardInGroup(card, deck.category, activeGroup)) {
           list.push({
@@ -181,12 +217,12 @@ export const CardFilterManager: React.FC = () => {
       }
     }
     return list;
-  }, [decks, activeGroup]);
+  }, [trackDecks, activeGroup]);
 
-  // 2. Gather all Unassigned cards
+  // 2. Gather all Unassigned cards (strictly scoped to active track)
   const unassignedCards: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = useMemo(() => {
     const list: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = [];
-    for (const deck of decks) {
+    for (const deck of trackDecks) {
       for (const card of deck.cards || []) {
         if (!isCardAssigned(card, deck.category)) {
           list.push({
@@ -199,7 +235,25 @@ export const CardFilterManager: React.FC = () => {
       }
     }
     return list;
-  }, [decks, groupKeys, cardGroupFilters]);
+  }, [trackDecks, groupKeys, activeGroupFilters]);
+
+  // Memoized card counts per group (single pass over trackDecks)
+  const groupCardCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const key of groupKeys) counts[key] = 0;
+    for (const d of trackDecks) {
+      for (const c of d.cards || []) {
+        for (const key of groupKeys) {
+          const grp = activeGroupFilters[key];
+          if (grp && isCardInGroup(c, d.category, grp)) {
+            counts[key] += 1;
+            break;
+          }
+        }
+      }
+    }
+    return counts;
+  }, [trackDecks, groupKeys, activeGroupFilters]);
 
   // Helper to test if a card matches a filter item
   const cardMatchesFilter = (card: Flashcard, filter: CardGroupFilterItem): boolean => {
@@ -457,7 +511,7 @@ export const CardFilterManager: React.FC = () => {
   // Card assignment actions
   const handleAssignCard = async (deckId: string, cardId: string, targetGroupId: string) => {
     await assignCardToPracticeArea(deckId, cardId, targetGroupId);
-    const targetName = cardGroupFilters[targetGroupId]?.name || targetGroupId;
+    const targetName = activeGroupFilters[targetGroupId]?.name || targetGroupId;
     toast.success(`Assigned card to ${targetName}`);
   };
 
@@ -504,11 +558,13 @@ export const CardFilterManager: React.FC = () => {
               <SlidersHorizontal className="w-4 h-4" />
             </div>
             <h2 className="text-base sm:text-lg font-black text-[var(--text-main)]">
-              Filter & Practice Area Manager
+              {isNmat ? 'NMAT Filter & Subtest Manager' : 'Filter & Practice Area Manager'}
             </h2>
           </div>
           <p className="text-xs text-[var(--text-muted)] max-w-2xl leading-relaxed">
-            Manage practice areas and their filters. Rename practice areas (such as <strong>Clinical Nutrition & Biochemistry</strong>), delete filters or practice areas safely, and access unassigned cards.
+            {isNmat
+              ? 'Manage NMAT subtest areas (Verbal, Inductive Reasoning, Quantitative, Perceptual Acuity, Biology, Physics, Social Science, Chemistry) and their custom filters.'
+              : 'Manage practice areas and their filters. Rename practice areas (such as Clinical Nutrition & Biochemistry), delete filters or practice areas safely, and access unassigned cards.'}
           </p>
         </div>
 
@@ -517,7 +573,7 @@ export const CardFilterManager: React.FC = () => {
           onClick={() => {
             if (window.confirm('Reset all practice areas, filters, and settings to their defaults?')) {
               resetAllGroupFilters();
-              setSelectedGroupId('nbcd');
+              setSelectedGroupId(isNmat ? 'verb' : 'nbcd');
               toast.success('All practice area filters reset to default');
             }
           }}
@@ -531,21 +587,12 @@ export const CardFilterManager: React.FC = () => {
       {/* ------------------------------------------------------------------- */}
       {/* PRACTICE AREA / CARD GROUP SELECTOR TABS                           */}
       {/* ------------------------------------------------------------------- */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
+      <div className={`grid grid-cols-2 sm:grid-cols-3 ${isNmat ? 'lg:grid-cols-5' : 'lg:grid-cols-6'} gap-2 sm:gap-2.5`}>
         {groupKeys.map((key) => {
-          const grp = cardGroupFilters[key];
+          const grp = activeGroupFilters[key];
           if (!grp) return null;
           const isSelected = selectedGroupId === key;
-
-          // Count cards belonging to this group
-          let grpCardCount = 0;
-          for (const d of decks) {
-            for (const c of d.cards || []) {
-              if (isCardInGroup(c, d.category, grp)) {
-                grpCardCount++;
-              }
-            }
-          }
+          const grpCardCount = groupCardCounts[key] || 0;
 
           const activeFiltersCount = grp.filters.filter(f => f.enabled).length;
 
@@ -861,7 +908,7 @@ export const CardFilterManager: React.FC = () => {
                             </option>
                             {groupKeys.map((k) => (
                               <option key={k} value={k}>
-                                {cardGroupFilters[k].name}
+                                {activeGroupFilters[k].name}
                               </option>
                             ))}
                           </select>
@@ -1101,7 +1148,7 @@ export const CardFilterManager: React.FC = () => {
                     color: activeGroup.color
                   }}
                 >
-                  {activeGroup.id.toUpperCase()} Practice Area
+                  {activeGroup.id.toUpperCase()} {isNmat ? 'NMAT Subtest' : 'Practice Area'}
                 </span>
 
                 {/* Edit Practice Area Name inline */}
@@ -1311,7 +1358,7 @@ export const CardFilterManager: React.FC = () => {
                       </label>
                       <input
                         type="text"
-                        placeholder="e.g. Critical Care Nutrition"
+                        placeholder={isNmat ? 'e.g. Organic Chemistry Mechanisms' : 'e.g. Critical Care Nutrition'}
                         value={newFilterLabel}
                         onChange={(e) => setNewFilterLabel(e.target.value)}
                         className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)] focus:border-[var(--primary)] outline-none"
@@ -1323,7 +1370,7 @@ export const CardFilterManager: React.FC = () => {
                       </label>
                       <input
                         type="text"
-                        placeholder="e.g. critical care, icu, enteral"
+                        placeholder={isNmat ? 'e.g. alkane, stereochemistry, sn2' : 'e.g. critical care, icu, enteral'}
                         value={newFilterTag}
                         onChange={(e) => setNewFilterTag(e.target.value)}
                         className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)] focus:border-[var(--primary)] outline-none"

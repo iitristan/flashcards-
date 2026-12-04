@@ -37,6 +37,7 @@ import { parseHtmlExamText } from '@/lib/importers/html/htmlExamParser';
 import { importService } from '@/lib/importers/importService';
 import { ImportableFileFormat } from '@/lib/importers/types';
 import { NDLESubject, NDLE_SUBJECT_LIST, NDLE_SUBJECT_CONFIGS } from '@/types/ndle';
+import { NMAT_SUBJECT_LIST, inferNmatSubjectFromText, isNmatDeck, isNmatSubjectName } from '@/types/nmat';
 import { batchClassifyCards } from '@/lib/services/ndleClassifierService';
 import { toast } from 'sonner';
 
@@ -57,7 +58,7 @@ export interface QueuedImportFile {
   format: ImportableFileFormat;
   status: 'pending' | 'previewing' | 'ready' | 'importing' | 'success' | 'error';
   deckTitle: string;
-  category: DeckCategory;
+  category: DeckCategory | string;
   estimatedCards: number;
   detectedDecksCount: number;
   selected: boolean;
@@ -128,6 +129,36 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   onImportSuccess,
   onClose
 }) => {
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const isNmat = currentTrack === 'NMAT';
+  const activeCategories: string[] = isNmat ? NMAT_SUBJECT_LIST : CATEGORIES;
+  const trackDecks = React.useMemo(
+    () => decks.filter((d) => isNmat ? isNmatDeck(d) : !isNmatDeck(d)),
+    [decks, isNmat]
+  );
+
+  const normalizeImportedDecksForTrack = (imported: Deck[], chosenCategory?: string): Deck[] => {
+    if (!isNmat) return imported;
+    return imported.map((d) => {
+      const cat = chosenCategory && isNmatSubjectName(chosenCategory)
+        ? chosenCategory
+        : (isNmatSubjectName(d.category) ? d.category : inferNmatSubjectFromText(d.title || '', 'Verbal'));
+      const existingTags = Array.isArray(d.tags) ? d.tags : [];
+      const nextTags = existingTags.includes('track:nmat') ? existingTags : [...existingTags, 'NMAT', 'track:nmat'];
+      return {
+        ...d,
+        track: 'NMAT' as const,
+        category: cat,
+        tags: nextTags,
+        cards: (d.cards || []).map((c) => ({
+          ...c,
+          ndleSubject: undefined,
+          nmatSubject: c.nmatSubject || cat,
+        })),
+      };
+    });
+  };
+
   const [activeTab, setActiveTab] = useState<'import' | 'export'>('import');
   const [importType, setImportType] = useState<ImportTabMode>('bulk');
 
@@ -153,22 +184,22 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   // PDF Single Import State
   const pdfFileInputRef = useRef<HTMLInputElement>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [pdfDeckTitle, setPdfDeckTitle] = useState('Food Service - NDLE 2021 Exam');
-  const [pdfCategory, setPdfCategory] = useState<DeckCategory>('Food Service Systems');
+  const [pdfDeckTitle, setPdfDeckTitle] = useState(isNmat ? 'NMAT Practice Deck' : 'Food Service - NDLE 2021 Exam');
+  const [pdfCategory, setPdfCategory] = useState<DeckCategory | string>(isNmat ? 'Verbal' : 'Food Service Systems');
   const [pdfExtractedCards, setPdfExtractedCards] = useState<number>(0);
 
   // CSV/JSON Single/Direct Import State
   const csvFileInputRef = useRef<HTMLInputElement>(null);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvDeckTitle, setCsvDeckTitle] = useState('');
-  const [csvCategory, setCsvCategory] = useState<DeckCategory>('General Dietetics');
+  const [csvCategory, setCsvCategory] = useState<DeckCategory | string>(isNmat ? 'Verbal' : 'General Dietetics');
   const [csvDetectedCards, setCsvDetectedCards] = useState<number>(0);
 
   // HTML Interactive Exam Single Import State
   const htmlFileInputRef = useRef<HTMLInputElement>(null);
   const [htmlFile, setHtmlFile] = useState<File | null>(null);
-  const [htmlDeckTitle, setHtmlDeckTitle] = useState('Nutrition & Dietetics Exam');
-  const [htmlCategory, setHtmlCategory] = useState<DeckCategory>('Clinical Nutrition');
+  const [htmlDeckTitle, setHtmlDeckTitle] = useState(isNmat ? 'NMAT Interactive Exam' : 'Nutrition & Dietetics Exam');
+  const [htmlCategory, setHtmlCategory] = useState<DeckCategory | string>(isNmat ? 'Verbal' : 'Clinical Nutrition');
   const [htmlDetectedCards, setHtmlDetectedCards] = useState<number>(0);
   const [htmlPasteText, setHtmlPasteText] = useState('');
   const [htmlInputMode, setHtmlInputMode] = useState<'file' | 'paste'>('file');
@@ -194,7 +225,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   const [isClassifyingNdle, setIsClassifyingNdle] = useState(false);
 
   // Export state
-  const [exportDeckId, setExportDeckId] = useState<string>(selectedDeckId || decks[0]?.id || '');
+  const [exportDeckId, setExportDeckId] = useState<string>(selectedDeckId || trackDecks[0]?.id || decks[0]?.id || '');
   const [exportFormat, setExportFormat] = useState<'json' | 'csv'>('csv');
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -217,7 +248,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         format,
         status: 'pending',
         deckTitle: fallbackTitle,
-        category: 'General Dietetics',
+        category: isNmat ? inferNmatSubjectFromText(fallbackTitle, 'Verbal') : 'General Dietetics',
         estimatedCards: 0,
         detectedDecksCount: 1,
         selected: true,
@@ -255,7 +286,9 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
               ...item,
               status: preview.error ? 'error' : 'ready',
               deckTitle: preview.title || item.deckTitle,
-              category: preview.category || item.category,
+              category: isNmat
+                ? inferNmatSubjectFromText(preview.title || item.deckTitle, 'Verbal')
+                : (preview.category || item.category),
               estimatedCards: preview.cardsCount,
               detectedDecksCount: preview.decksCount || 1,
               error: preview.error
@@ -324,7 +357,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
       try {
         const res = await importService.importFile(current.file, {
           title: current.deckTitle,
-          category: current.category,
+          category: current.category as DeckCategory,
           onProgress: (p) => {
             setQueuedFiles((prev) =>
               prev.map((it) =>
@@ -344,7 +377,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
           throw new Error('No flashcards found in this file');
         }
 
-        allImportedDecks.push(...res.decks);
+        allImportedDecks.push(...normalizeImportedDecksForTrack(res.decks, current.category));
         successCount++;
 
         setQueuedFiles((prev) =>
@@ -450,7 +483,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         throw new Error(result.errors.join('; '));
       }
 
-      await useNutriStore.getState().importMultipleDecks(result.decks);
+      await useNutriStore.getState().importMultipleDecks(normalizeImportedDecksForTrack(result.decks));
       toast.success(`Imported ${result.decks.length} decks (${result.totalCards} cards) successfully! 🎉`);
       onImportSuccess();
       onClose();
@@ -487,8 +520,9 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         setPdfExtractedCards(0);
       } else {
         setPdfExtractedCards(parsed.cards.length);
-        setPdfDeckTitle(parsed.title || file.name.replace(/\.[^/.]+$/, ''));
-        setPdfCategory(parsed.category);
+        const nextTitle = parsed.title || file.name.replace(/\.[^/.]+$/, '');
+        setPdfDeckTitle(nextTitle);
+        setPdfCategory(isNmat ? inferNmatSubjectFromText(nextTitle, 'Verbal') : parsed.category);
         toast.success(`Parsed ${parsed.cards.length} questions from ${file.name}!`);
       }
     } catch (err: unknown) {
@@ -513,14 +547,14 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     try {
       const result = await pdfImporter.importData(pdfFile, {
         deckTitle: pdfDeckTitle,
-        category: pdfCategory
+        category: pdfCategory as DeckCategory
       });
 
       if (result.decks.length === 0 || result.totalCards === 0) {
         throw new Error('No flashcards could be parsed from this PDF');
       }
 
-      await useNutriStore.getState().importMultipleDecks(result.decks);
+      await useNutriStore.getState().importMultipleDecks(normalizeImportedDecksForTrack(result.decks, pdfCategory));
       toast.success(`Created deck "${result.decks[0]?.title}" with ${result.totalCards} cards! 🎉`);
       onImportSuccess();
       onClose();
@@ -557,7 +591,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
       } else {
         setCsvDetectedCards(preview.cardsCount);
         setCsvDeckTitle(preview.title);
-        setCsvCategory(preview.category);
+        setCsvCategory(isNmat ? inferNmatSubjectFromText(preview.title || file.name, 'Verbal') : preview.category);
         toast.success(`Detected ${preview.cardsCount} cards in ${file.name}!`);
       }
     } catch (err: unknown) {
@@ -582,14 +616,14 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     try {
       const result = await importService.importFile(csvFile, {
         title: csvDeckTitle,
-        category: csvCategory
+        category: csvCategory as DeckCategory
       });
 
       if (result.decks.length === 0 || result.totalCards === 0) {
         throw new Error('No flashcards could be parsed from this file');
       }
 
-      await useNutriStore.getState().importMultipleDecks(result.decks);
+      await useNutriStore.getState().importMultipleDecks(normalizeImportedDecksForTrack(result.decks, csvCategory));
       toast.success(`Imported ${result.decks.length} deck(s) with ${result.totalCards} cards! 🎉`);
       onImportSuccess();
       onClose();
@@ -621,7 +655,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
       const text = await file.text();
       const parsed = parseHtmlExamText(text, file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' '));
       setHtmlDeckTitle(parsed.title);
-      setHtmlCategory(parsed.category);
+      setHtmlCategory(isNmat ? inferNmatSubjectFromText(parsed.title || file.name, 'Verbal') : parsed.category);
       setHtmlDetectedCards(parsed.cards.length);
       setHtmlPreviewCards(
         parsed.cards.slice(0, 3).map((c) => ({
@@ -656,7 +690,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         return;
       }
       setHtmlDeckTitle(parsed.title);
-      setHtmlCategory(parsed.category);
+      setHtmlCategory(isNmat ? inferNmatSubjectFromText(parsed.title || 'Pasted', 'Verbal') : parsed.category);
       setHtmlDetectedCards(parsed.cards.length);
       setHtmlPreviewCards(
         parsed.cards.slice(0, 3).map((c) => ({
@@ -690,12 +724,12 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
       if (htmlInputMode === 'file' && htmlFile) {
         result = await htmlImporter.importData(htmlFile, {
           deckTitle: htmlDeckTitle,
-          category: htmlCategory
+          category: htmlCategory as DeckCategory
         });
       } else {
         result = await htmlImporter.importData(htmlPasteText, {
           deckTitle: htmlDeckTitle || 'Pasted Interactive Exam',
-          category: htmlCategory
+          category: htmlCategory as DeckCategory
         });
       }
 
@@ -703,7 +737,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
         throw new Error(result.errors.join('; ') || 'No cards could be parsed from the HTML exam');
       }
 
-      await useNutriStore.getState().importMultipleDecks(result.decks);
+      await useNutriStore.getState().importMultipleDecks(normalizeImportedDecksForTrack(result.decks, htmlCategory));
       toast.success(`Imported "${result.decks[0].title}" with ${result.totalCards} cards & aligned choices! 🎉`);
       onImportSuccess();
       onClose();
@@ -1376,7 +1410,8 @@ SELECT
           {activeTab === 'import' ? (
             <div className="space-y-4">
               {/* Import Type Selector Pills */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
+              <div className={`grid grid-cols-2 sm:grid-cols-3 ${isNmat ? 'lg:grid-cols-5' : 'lg:grid-cols-7'} gap-2`}>
+                {!isNmat && (
                 <button
                   type="button"
                   onClick={() => setImportType('prc_exams')}
@@ -1392,6 +1427,7 @@ SELECT
                     600 Qs
                   </span>
                 </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setImportType('bulk')}
@@ -1462,6 +1498,7 @@ SELECT
                   <span className="truncate">CSV / JSON</span>
                 </button>
 
+                {!isNmat && (
                 <button
                   type="button"
                   onClick={() => setImportType('ndle_review')}
@@ -1474,6 +1511,7 @@ SELECT
                   <Award className="w-3.5 h-3.5 text-primary flex-shrink-0" />
                   <span className="truncate">AI NDLE Tag</span>
                 </button>
+                )}
               </div>
 
               {/* ----------------------------------------------------------- */}
@@ -1824,7 +1862,7 @@ SELECT
                                             }}
                                             className="w-full px-2.5 py-1 text-xs rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-color)] text-[var(--text-main)] outline-none cursor-pointer"
                                           >
-                                            {CATEGORIES.map((cat) => (
+                                            {activeCategories.map((cat) => (
                                               <option key={cat} value={cat}>
                                                 {cat}
                                               </option>
@@ -2074,7 +2112,7 @@ SELECT
                           onChange={(e) => setPdfCategory(e.target.value as DeckCategory)}
                           className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-main)] outline-none cursor-pointer"
                         >
-                          {CATEGORIES.map((cat) => (
+                          {activeCategories.map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>
@@ -2193,7 +2231,7 @@ SELECT
                             onChange={(e) => setHtmlCategory(e.target.value as DeckCategory)}
                             className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-main)] outline-none cursor-pointer"
                           >
-                            {CATEGORIES.map((cat) => (
+                            {activeCategories.map((cat) => (
                               <option key={cat} value={cat}>
                                 {cat}
                               </option>
@@ -2299,7 +2337,7 @@ SELECT
                           onChange={(e) => setCsvCategory(e.target.value as DeckCategory)}
                           className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-main)] outline-none cursor-pointer"
                         >
-                          {CATEGORIES.map((cat) => (
+                          {activeCategories.map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>

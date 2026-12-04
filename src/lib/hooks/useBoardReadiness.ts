@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNutriStore } from "@/lib/store/useNutriStore";
 import { deckService } from "@/lib/services/deckService";
 import {
   generateBoardReadinessReport,
+  generateNmatReadinessReport,
   resolveCardSubject,
+  resolveNmatCardSubject,
 } from "@/lib/services/boardReadinessService";
 import {
   applyNDLETagToCard,
@@ -16,12 +18,18 @@ import {
   NDLESubject,
   NDLE_SUBJECT_CONFIGS,
 } from "@/types/ndle";
+import {
+  NMATReadinessReport,
+  NMAT_SUBJECT_CONFIGS,
+  isNmatDeck,
+} from "@/types/nmat";
 import { StudyLogEntry } from "@/types";
 
 function getStoredCbleAttempts(): Array<{
   subject: string;
   isCorrect: boolean;
   timestamp: string;
+  track?: string;
 }> {
   if (typeof window === "undefined") return [];
   try {
@@ -34,10 +42,12 @@ function getStoredCbleAttempts(): Array<{
       subject: string;
       isCorrect: boolean;
       timestamp: string;
+      track?: string;
     }> = [];
 
     for (const exam of parsed) {
       const timestamp = exam.completedAt || new Date().toISOString();
+      const examTrack = exam.track;
 
       if (exam.categoryBreakdown && typeof exam.categoryBreakdown === "object" && Object.keys(exam.categoryBreakdown).length > 0) {
         for (const [catName, stats] of Object.entries(exam.categoryBreakdown)) {
@@ -45,10 +55,10 @@ function getStoredCbleAttempts(): Array<{
           const total = s?.total || 0;
           const correct = s?.correct || 0;
           for (let i = 0; i < correct; i++) {
-            attempts.push({ subject: catName, isCorrect: true, timestamp });
+            attempts.push({ subject: catName, isCorrect: true, timestamp, track: examTrack });
           }
           for (let i = 0; i < Math.max(0, total - correct); i++) {
-            attempts.push({ subject: catName, isCorrect: false, timestamp });
+            attempts.push({ subject: catName, isCorrect: false, timestamp, track: examTrack });
           }
         }
       } else if (typeof exam.totalQuestions === "number" && typeof exam.correctCount === "number") {
@@ -56,10 +66,10 @@ function getStoredCbleAttempts(): Array<{
         const correct = exam.correctCount;
         const subject = exam.subject || "Clinical";
         for (let i = 0; i < correct; i++) {
-          attempts.push({ subject, isCorrect: true, timestamp });
+          attempts.push({ subject, isCorrect: true, timestamp, track: examTrack });
         }
         for (let i = 0; i < Math.max(0, total - correct); i++) {
-          attempts.push({ subject, isCorrect: false, timestamp });
+          attempts.push({ subject, isCorrect: false, timestamp, track: examTrack });
         }
       } else if (exam.userAnswers && typeof exam.userAnswers === "object") {
         for (const ans of Object.values(exam.userAnswers)) {
@@ -73,6 +83,7 @@ function getStoredCbleAttempts(): Array<{
               subject: cast.subject || exam.subject || "Clinical",
               isCorrect: cast.isCorrect,
               timestamp: cast.timestamp || timestamp,
+              track: examTrack,
             });
           }
         }
@@ -85,10 +96,10 @@ function getStoredCbleAttempts(): Array<{
 }
 
 export function useBoardReadiness() {
-  const { decks, loadDecks } = useNutriStore();
+  const { decks, loadDecks, currentTrack } = useNutriStore();
   const [reviewLogs, setReviewLogs] = useState<StudyLogEntry[]>([]);
   const [cbleAttempts, setCbleAttempts] = useState<
-    Array<{ subject: string; isCorrect: boolean; timestamp: string }>
+    Array<{ subject: string; isCorrect: boolean; timestamp: string; track?: string }>
   >(getStoredCbleAttempts);
   const [isLoadingLogs, setIsLoadingLogs] = useState(true);
   const [isCategorizing, setIsCategorizing] = useState(false);
@@ -96,14 +107,15 @@ export function useBoardReadiness() {
     current: number;
     total: number;
   }>({ current: 0, total: 0 });
+  const hasLoadedLogsOnce = useRef(false);
 
-  // Manual refresh trigger
   const fetchLogs = useCallback(async () => {
     try {
       setIsLoadingLogs(true);
       const logs = await deckService.getReviewLogs();
       setReviewLogs(logs);
       setCbleAttempts(getStoredCbleAttempts());
+      hasLoadedLogsOnce.current = true;
     } catch (e) {
       console.warn("Failed to reload review logs for board readiness:", e);
     } finally {
@@ -111,8 +123,9 @@ export function useBoardReadiness() {
     }
   }, []);
 
-  // Initial load and auto-refresh whenever decks change (reviews recorded)
+  // Load logs once on mount (instead of re-reading IndexedDB on every single deck state tweak)
   useEffect(() => {
+    if (hasLoadedLogsOnce.current) return;
     let isMounted = true;
 
     deckService
@@ -121,6 +134,7 @@ export function useBoardReadiness() {
         if (isMounted) {
           setReviewLogs(logs);
           setIsLoadingLogs(false);
+          hasLoadedLogsOnce.current = true;
         }
       })
       .catch((e) => {
@@ -133,17 +147,32 @@ export function useBoardReadiness() {
     return () => {
       isMounted = false;
     };
-  }, [decks]);
+  }, []);
 
-  // Real-time report computation whenever decks or reviewLogs change
+  // NDLE Report (strictly NDLE decks)
   const report: BoardReadinessReport = useMemo(() => {
-    return generateBoardReadinessReport(decks, reviewLogs, cbleAttempts);
-  }, [decks, reviewLogs, cbleAttempts]);
+    if (currentTrack !== "NDLE") {
+      return generateBoardReadinessReport([], [], []);
+    }
+    const ndleAttempts = cbleAttempts.filter((a) => a.track !== "nmat");
+    return generateBoardReadinessReport(decks, reviewLogs, ndleAttempts);
+  }, [currentTrack, decks, reviewLogs, cbleAttempts]);
 
-  // Count unclassified cards
+  // NMAT Report (strictly NMAT decks & 8 NMAT subjects)
+  const nmatReport: NMATReadinessReport = useMemo(() => {
+    if (currentTrack !== "NMAT") {
+      return generateNmatReadinessReport([], [], []);
+    }
+    const nmatAttempts = cbleAttempts.filter((a) => a.track === "nmat");
+    return generateNmatReadinessReport(decks, reviewLogs, nmatAttempts);
+  }, [currentTrack, decks, reviewLogs, cbleAttempts]);
+
+  // Count unclassified cards strictly within NDLE decks (never NMAT decks)
   const unclassifiedCardsCount = useMemo(() => {
+    if (currentTrack === "NMAT") return 0;
     let count = 0;
     for (const d of decks) {
+      if (isNmatDeck(d)) continue;
       for (const c of d.cards || []) {
         if (
           !c.ndleSubject &&
@@ -154,18 +183,14 @@ export function useBoardReadiness() {
       }
     }
     return count;
-  }, [decks]);
+  }, [decks, currentTrack]);
 
-  /**
-   * Auto-classifies all unclassified cards across all decks using AI/heuristics
-   */
   const autoClassifyAllCards = useCallback(async () => {
     setIsCategorizing(true);
     try {
       const allDecks = await deckService.getDecks();
       const updatedDecks = [...allDecks];
 
-      // Collect unclassified cards
       const targets: Array<{
         deckId: string;
         cardIndex: number;
@@ -173,6 +198,7 @@ export function useBoardReadiness() {
       }> = [];
       for (let d = 0; d < updatedDecks.length; d++) {
         const deck = updatedDecks[d];
+        if (isNmatDeck(deck)) continue;
         for (let c = 0; c < (deck.cards || []).length; c++) {
           const card = deck.cards[c];
           if (!card.ndleSubject) {
@@ -193,7 +219,6 @@ export function useBoardReadiness() {
         (current, total) => setCategorizeProgress({ current, total })
       );
 
-      // Apply subjects to decks
       for (let i = 0; i < targets.length; i++) {
         const target = targets[i];
         const res = classifiedResults[i];
@@ -208,7 +233,6 @@ export function useBoardReadiness() {
         }
       }
 
-      // Persist updated decks
       await deckService.setAllDecks(updatedDecks);
       await loadDecks();
       await fetchLogs();
@@ -219,9 +243,6 @@ export function useBoardReadiness() {
     }
   }, [fetchLogs, loadDecks]);
 
-  /**
-   * Manually override a single card's NDLE subject
-   */
   const overrideCardSubject = useCallback(
     async (deckId: string, cardId: string, newSubject: NDLESubject) => {
       const currentDecks = await deckService.getDecks();
@@ -239,7 +260,9 @@ export function useBoardReadiness() {
   );
 
   return {
+    currentTrack,
     report,
+    nmatReport,
     reviewLogs,
     isLoadingLogs,
     isCategorizing,
@@ -249,6 +272,8 @@ export function useBoardReadiness() {
     autoClassifyAllCards,
     overrideCardSubject,
     resolveCardSubject,
+    resolveNmatCardSubject,
     subjectConfigs: NDLE_SUBJECT_CONFIGS,
+    nmatSubjectConfigs: NMAT_SUBJECT_CONFIGS,
   };
 }

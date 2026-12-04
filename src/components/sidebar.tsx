@@ -16,14 +16,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 
-const navItems = [
-  { href: "/", label: "Nutriboard Hub", icon: LayoutDashboard },
-  { href: "/readiness", label: "Board Readiness", icon: Award },
-  { href: "/cble", label: "PRC CBLE Exam", icon: Brain },
-  { href: "/dashboard", label: "Dashboard", icon: Layers },
-  { href: "/create", label: "Create with AI", icon: Sparkles },
-  { href: "/review", label: "Review Session", icon: Play },
-];
+import { useNutriStore } from "@/lib/store/useNutriStore";
 
 interface SidebarProps {
   userEmail?: string | null;
@@ -32,6 +25,17 @@ interface SidebarProps {
 export function Sidebar({ userEmail }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const isNmat = currentTrack === "NMAT";
+
+  const navItems = [
+    { href: "/", label: "Nutriboard Hub", icon: LayoutDashboard },
+    { href: "/readiness", label: isNmat ? "NMAT Readiness" : "Board Readiness", icon: Award },
+    { href: isNmat ? "/cble?track=nmat" : "/cble", label: isNmat ? "NMAT CEM Exam" : "PRC CBLE Exam", icon: Brain },
+    { href: "/dashboard", label: "Dashboard", icon: Layers },
+    { href: "/create", label: "Create with AI", icon: Sparkles },
+    { href: "/review", label: "Review Session", icon: Play },
+  ];
 
   function handleSignOut() {
     router.push("/");
@@ -53,7 +57,9 @@ export function Sidebar({ userEmail }: SidebarProps) {
         </div>
         <div>
           <span className="text-base font-bold tracking-tight text-foreground">Nutriboard</span>
-          <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Board Reviewer</p>
+          <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+            {isNmat ? "NMAT Reviewer" : "Board Reviewer"}
+          </p>
         </div>
       </Link>
 

@@ -6,8 +6,23 @@ import {
   NDLE_SUBJECT_CONFIGS,
   NDLE_SUBJECT_LIST,
 } from "@/types/ndle";
+import {
+  NMATSubject,
+  NMATSubjectPerformance,
+  NMATReadinessReport,
+  NMAT_SUBJECT_CONFIGS,
+  NMAT_SUBJECT_LIST,
+  NMAT_TARGET_PERCENTILE,
+  isNmatDeck,
+  isNmatSubjectName,
+  inferNmatSubjectFromText,
+} from "@/types/nmat";
 import { Deck, Flashcard, StudyLogEntry } from "@/types";
 import { classifyCardHeuristic } from "./ndleClassifierService";
+
+// Fast per-session memoization caches so switching tabs/filters doesn't re-run regex heuristics on thousands of cards
+const ndleSubjectMemo = new Map<string, NDLESubject>();
+const nmatSubjectMemo = new Map<string, NMATSubject>();
 
 export interface CardAttemptRecord {
   cardId: string;
@@ -18,7 +33,7 @@ export interface CardAttemptRecord {
 
 /**
  * Resolves the NDLE subject for any card via explicit property, tag matching,
- * deck category, or heuristic fallback.
+ * deck category, or heuristic fallback (memoized for instant repeated lookups).
  */
 export function resolveCardSubject(
   card: Flashcard,
@@ -28,40 +43,87 @@ export function resolveCardSubject(
     return card.ndleSubject;
   }
 
+  const memoKey = `${card.id}|${card.updatedAt || ""}|${parentDeckCategory || ""}`;
+  const cached = ndleSubjectMemo.get(memoKey);
+  if (cached) return cached;
+
   const tags = (card.tags || []).map((t) => t.toLowerCase());
+  let resolved: NDLESubject;
   if (tags.some((t) => t === "nbcd" || t.includes("clinical") || t.includes("biochem"))) {
-    return "Nutritional Biochemistry and Clinical Dietetics";
-  }
-  if (tags.some((t) => t === "cphn" || t.includes("public health") || t.includes("community"))) {
-    return "Community and Public Health Nutrition";
-  }
-  if (tags.some((t) => t === "ffss" || t.includes("food service") || t.includes("haccp"))) {
-    return "Foods and Food Service Systems";
+    resolved = "Nutritional Biochemistry and Clinical Dietetics";
+  } else if (tags.some((t) => t === "cphn" || t.includes("public health") || t.includes("community"))) {
+    resolved = "Community and Public Health Nutrition";
+  } else if (tags.some((t) => t === "ffss" || t.includes("food service") || t.includes("haccp"))) {
+    resolved = "Foods and Food Service Systems";
+  } else {
+    resolved = classifyCardHeuristic({
+      front: card.front,
+      back: card.back,
+      rationale: card.rationale,
+      tags: card.tags,
+      deckCategory: parentDeckCategory,
+    }).subject;
   }
 
-  // Fallback to heuristic
-  const classified = classifyCardHeuristic({
-    front: card.front,
-    back: card.back,
-    rationale: card.rationale,
-    tags: card.tags,
-    deckCategory: parentDeckCategory,
-  });
-
-  return classified.subject;
+  if (ndleSubjectMemo.size > 20000) ndleSubjectMemo.clear();
+  ndleSubjectMemo.set(memoKey, resolved);
+  return resolved;
 }
 
 /**
- * Returns all cards strictly belonging to an NDLE subject across all decks.
+ * Resolves the NMAT subject (one of the 8 official NMAT areas) for an NMAT card.
+ */
+export function resolveNmatCardSubject(
+  card: Flashcard,
+  parentDeckCategory?: string
+): NMATSubject {
+  if (card.nmatSubject && NMAT_SUBJECT_CONFIGS[card.nmatSubject]) {
+    return card.nmatSubject;
+  }
+  if (isNmatSubjectName(parentDeckCategory)) {
+    return parentDeckCategory;
+  }
+
+  const memoKey = `${card.id}|${card.updatedAt || ""}|${parentDeckCategory || ""}`;
+  const cached = nmatSubjectMemo.get(memoKey);
+  if (cached) return cached;
+
+  const tags = (card.tags || []).map((t) => t.toLowerCase());
+  let resolved: NMATSubject | null = null;
+  for (const subj of NMAT_SUBJECT_LIST) {
+    const cfg = NMAT_SUBJECT_CONFIGS[subj];
+    const subjLower = subj.toLowerCase();
+    const codeLower = cfg.code.toLowerCase();
+    if (tags.some((t) => t === codeLower || t === subjLower || t.includes(subjLower))) {
+      resolved = subj;
+      break;
+    }
+  }
+
+  if (!resolved) {
+    resolved = inferNmatSubjectFromText(
+      `${parentDeckCategory || ""} ${(card.tags || []).join(" ")} ${card.front || ""} ${card.back || ""}`,
+      "Verbal"
+    );
+  }
+
+  if (nmatSubjectMemo.size > 20000) nmatSubjectMemo.clear();
+  nmatSubjectMemo.set(memoKey, resolved);
+  return resolved;
+}
+
+/**
+ * Returns all cards strictly belonging to an NDLE subject across NDLE decks only.
  */
 export function getSubjectCards(
   subjectName: NDLESubject,
   decks: Deck[]
 ): Flashcard[] {
+  const ndleDecks = decks.filter((d) => !isNmatDeck(d));
   const cfg = NDLE_SUBJECT_CONFIGS[subjectName];
   const subjectCards: Flashcard[] = [];
 
-  for (const deck of decks) {
+  for (const deck of ndleDecks) {
     for (const card of deck.cards || []) {
       if (resolveCardSubject(card, deck.category) === subjectName) {
         subjectCards.push({ ...card, deckId: card.deckId || deck.id });
@@ -69,55 +131,39 @@ export function getSubjectCards(
     }
   }
 
-  // Fallback if no cards resolved through classifier
   if (subjectCards.length === 0 && cfg) {
-    for (const deck of decks) {
+    for (const deck of ndleDecks) {
       if (deck.category && deck.category.toLowerCase().includes(cfg.code.toLowerCase())) {
         subjectCards.push(...(deck.cards || []));
       }
     }
   }
 
-  if (subjectCards.length === 0 && decks.length > 0) {
-    subjectCards.push(...(decks[0].cards || []));
+  return subjectCards;
+}
+
+/**
+ * Returns all cards strictly belonging to an NMAT subject across NMAT decks only.
+ */
+export function getNmatSubjectCards(
+  subjectName: NMATSubject,
+  decks: Deck[]
+): Flashcard[] {
+  const nmatDecks = decks.filter((d) => isNmatDeck(d));
+  const subjectCards: Flashcard[] = [];
+
+  for (const deck of nmatDecks) {
+    for (const card of deck.cards || []) {
+      if (resolveNmatCardSubject(card, deck.category) === subjectName) {
+        subjectCards.push({ ...card, deckId: card.deckId || deck.id });
+      }
+    }
   }
 
   return subjectCards;
 }
 
-/**
- * Strictly calculates the list of missed / wrong cards for a specific NDLE subject.
- * Accurately tracks the most recent attempt per card so answered/corrected cards
- * are immediately removed from the missed queue.
- */
-export function getSubjectMissedCards(
-  subjectName: NDLESubject,
-  decks: Deck[],
-  reviewLogs: StudyLogEntry[] = [],
-  checkpointResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>,
-  activeSessionResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>
-): Flashcard[] {
-  const subjectCards = getSubjectCards(subjectName, decks);
-  if (subjectCards.length === 0) return [];
-
-  // 1. Build a map of the latest active session result for each card
-  const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
-  if (activeSessionResults && activeSessionResults.length > 0) {
-    for (const r of activeSessionResults) {
-      activeMap.set(r.cardId, r);
-    }
-  }
-
-  // 2. Build a map of the latest checkpoint result for each card
-  const checkpointMap = new Map<string, { isCorrect: boolean; rating?: string }>();
-  if (checkpointResults && checkpointResults.length > 0) {
-    for (const r of checkpointResults) {
-      checkpointMap.set(r.cardId, r);
-    }
-  }
-
-  // 3. Build a map of the most recent review log for each card
-  // Sort chronologically so the latest entry overwrites older ones
+export function buildLatestLogMap(reviewLogs: StudyLogEntry[] = []): Map<string, StudyLogEntry> {
   const latestLogMap = new Map<string, StudyLogEntry>();
   if (reviewLogs && reviewLogs.length > 0) {
     const sortedLogs = [...reviewLogs].sort((a, b) => {
@@ -129,34 +175,79 @@ export function getSubjectMissedCards(
       latestLogMap.set(log.cardId, log);
     }
   }
+  return latestLogMap;
+}
 
-  return subjectCards.filter((c) => {
-    // Priority 1: Current active session result (most recent in-memory attempt)
+function filterMissedFromPool(
+  pool: Flashcard[],
+  latestLogMap: Map<string, StudyLogEntry>,
+  checkpointResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>,
+  activeSessionResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>
+): Flashcard[] {
+  const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
+  if (activeSessionResults && activeSessionResults.length > 0) {
+    for (const r of activeSessionResults) {
+      activeMap.set(r.cardId, r);
+    }
+  }
+
+  const checkpointMap = new Map<string, { isCorrect: boolean; rating?: string }>();
+  if (checkpointResults && checkpointResults.length > 0) {
+    for (const r of checkpointResults) {
+      checkpointMap.set(r.cardId, r);
+    }
+  }
+
+  return pool.filter((c) => {
     if (activeMap.has(c.id)) {
       const r = activeMap.get(c.id)!;
       return !r.isCorrect || r.rating === 'again' || r.rating === 'hard';
     }
-
-    // Priority 2: In-progress checkpoint result
     if (checkpointMap.has(c.id)) {
       const r = checkpointMap.get(c.id)!;
       return !r.isCorrect || r.rating === 'again' || r.rating === 'hard';
     }
-
-    // Priority 3: Historical review logs (most recent attempt)
     if (latestLogMap.has(c.id)) {
       const log = latestLogMap.get(c.id)!;
       return !log.isCorrect || log.rating === 'again' || log.rating === 'hard';
     }
-
-    // Priority 4: SM-2 state fallback if card was reviewed previously
     if (c.lastReviewedAt) {
       return (c.sm2?.repetitions || 0) === 0;
     }
-
-    // Unseen / new card
     return false;
   });
+}
+
+/**
+ * Strictly calculates the list of missed / wrong cards for a specific NDLE subject.
+ */
+export function getSubjectMissedCards(
+  subjectName: NDLESubject,
+  decks: Deck[],
+  reviewLogs: StudyLogEntry[] = [],
+  checkpointResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>,
+  activeSessionResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>
+): Flashcard[] {
+  const subjectCards = getSubjectCards(subjectName, decks);
+  if (subjectCards.length === 0) return [];
+  const latestLogMap = buildLatestLogMap(reviewLogs);
+  return filterMissedFromPool(subjectCards, latestLogMap, checkpointResults, activeSessionResults);
+}
+
+/**
+ * Strictly calculates the list of missed / wrong cards for a specific NMAT subject.
+ */
+export function getNmatSubjectMissedCards(
+  subjectName: NMATSubject,
+  decks: Deck[],
+  reviewLogs: StudyLogEntry[] = [],
+  checkpointResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>,
+  activeSessionResults?: Array<{ cardId: string; isCorrect: boolean; rating?: string }>
+): Flashcard[] {
+  const subjectCards = getNmatSubjectCards(subjectName, decks);
+  if (subjectCards.length === 0) return [];
+  const latestLogMap = buildLatestLogMap(reviewLogs);
+  return filterMissedFromPool(subjectCards, latestLogMap, checkpointResults, activeSessionResults);
 }
 
 
@@ -514,11 +605,14 @@ export function generateBoardReadinessReport(
     timestamp?: string;
   }> = []
 ): BoardReadinessReport {
+  // Strictly evaluate NDLE decks only (never mix NMAT decks into NDLE readiness)
+  const ndleDecks = decks.filter((d) => !isNmatDeck(d));
+
   // 1. Build Card-to-Subject Map
   const cardSubjectMap = new Map<string, NDLESubject>();
   let totalCardsTracked = 0;
 
-  for (const deck of decks) {
+  for (const deck of ndleDecks) {
     for (const card of deck.cards || []) {
       totalCardsTracked++;
       const subject = resolveCardSubject(card, deck.category);
@@ -575,7 +669,7 @@ export function generateBoardReadinessReport(
     subjectAttempts["Foods and Food Service Systems"].length > 0;
 
   if (!hasAnyLogs) {
-    for (const deck of decks) {
+    for (const deck of ndleDecks) {
       for (const card of deck.cards || []) {
         if (card.lastReviewedAt || (card.sm2 && card.sm2.repetitions > 0)) {
           const subject = cardSubjectMap.get(card.id) || "Nutritional Biochemistry and Clinical Dietetics";
@@ -660,6 +754,219 @@ export function generateBoardReadinessReport(
     statusDescription,
     hasConditionedSubject,
     conditionedSubjectNames,
+    subjectBreakdown: breakdown,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Generates NMAT Readiness Report strictly scoped to NMAT decks & the 8 NMAT subjects:
+ * Verbal, Inductive Reasoning, Quantitative, Perceptual Acuity,
+ * Biology, Physics, Social Science, Chemistry.
+ */
+export function generateNmatReadinessReport(
+  decks: Deck[],
+  reviewLogs: StudyLogEntry[] = [],
+  cbleAttempts: Array<{
+    subject: string;
+    isCorrect: boolean;
+    timestamp?: string;
+  }> = []
+): NMATReadinessReport {
+  const nmatDecks = decks.filter((d) => isNmatDeck(d));
+  const cardSubjectMap = new Map<string, NMATSubject>();
+  let totalCardsTracked = 0;
+
+  for (const deck of nmatDecks) {
+    for (const card of deck.cards || []) {
+      totalCardsTracked++;
+      cardSubjectMap.set(card.id, resolveNmatCardSubject(card, deck.category));
+    }
+  }
+
+  const subjectAttempts: Record<
+    NMATSubject,
+    Array<{ isCorrect: boolean; timestamp: string }>
+  > = {
+    'Verbal': [],
+    'Inductive Reasoning': [],
+    'Quantitative': [],
+    'Perceptual Acuity': [],
+    'Biology': [],
+    'Physics': [],
+    'Social Science': [],
+    'Chemistry': [],
+  };
+
+  for (const log of reviewLogs) {
+    const subj = cardSubjectMap.get(log.cardId);
+    if (subj && subjectAttempts[subj]) {
+      subjectAttempts[subj].push({
+        isCorrect: log.isCorrect,
+        timestamp: log.timestamp || log.createdAt || new Date().toISOString(),
+      });
+    }
+  }
+
+  for (const attempt of cbleAttempts) {
+    const sLower = (attempt.subject || '').toLowerCase();
+    const matched = NMAT_SUBJECT_LIST.find(
+      (s) =>
+        sLower.includes(s.toLowerCase()) ||
+        sLower.includes(NMAT_SUBJECT_CONFIGS[s].code.toLowerCase())
+    );
+    if (matched) {
+      subjectAttempts[matched].push({
+        isCorrect: attempt.isCorrect,
+        timestamp: attempt.timestamp || new Date().toISOString(),
+      });
+    }
+  }
+
+  const hasAnyLogs = NMAT_SUBJECT_LIST.some((s) => subjectAttempts[s].length > 0);
+  if (!hasAnyLogs) {
+    for (const deck of nmatDecks) {
+      for (const card of deck.cards || []) {
+        if (card.lastReviewedAt || (card.sm2 && card.sm2.repetitions > 0)) {
+          const subj = cardSubjectMap.get(card.id) || 'Verbal';
+          const isMastered = (card.sm2?.interval || 0) >= 4 || (card.sm2?.repetitions || 0) >= 2;
+          subjectAttempts[subj].push({
+            isCorrect: isMastered,
+            timestamp: card.lastReviewedAt || card.updatedAt || card.createdAt,
+          });
+        }
+      }
+    }
+  }
+
+  const breakdown = {} as Record<NMATSubject, NMATSubjectPerformance>;
+  let totalAttempts = 0;
+  let totalCorrect = 0;
+  let confidenceSum = 0;
+
+  let part1Attempts = 0;
+  let part1Correct = 0;
+  let part2Attempts = 0;
+  let part2Correct = 0;
+
+  for (const subj of NMAT_SUBJECT_LIST) {
+    const cfg = NMAT_SUBJECT_CONFIGS[subj];
+    const attempts = subjectAttempts[subj];
+    const subAttempts = attempts.length;
+    const subCorrect = attempts.filter((a) => a.isCorrect).length;
+    const accuracy = subAttempts > 0 ? Number(((subCorrect / subAttempts) * 100).toFixed(1)) : 0;
+
+    const volumeFactor = calculateVolumeFactor(subAttempts);
+    const { consistencyFactor, flipCount, currentStreak } = calculateConsistencyFactor(attempts);
+    const { recencyFactor, lastAttemptDate } = calculateRecencyMetrics(attempts);
+    const confidenceIndex = calculateConfidenceIndex(volumeFactor, consistencyFactor, recencyFactor);
+
+    const estimatedPercentile =
+      subAttempts === 0
+        ? 0
+        : Math.min(99, Math.max(5, Math.round(accuracy * 0.92 + 7 * confidenceIndex)));
+
+    let statusBadge: NMATSubjectPerformance['statusBadge'];
+    if (subAttempts < 5) {
+      statusBadge = { label: 'Needs Data', emoji: '📊', variant: 'neutral' };
+    } else if (estimatedPercentile >= NMAT_TARGET_PERCENTILE) {
+      statusBadge = { label: '90+ Target Met', emoji: '🎯', variant: 'success' };
+    } else if (accuracy >= 70) {
+      statusBadge = { label: 'Competitive', emoji: '📈', variant: 'warning' };
+    } else {
+      statusBadge = { label: 'Needs Drill', emoji: '⚠️', variant: 'danger' };
+    }
+
+    breakdown[subj] = {
+      subject: subj,
+      part: cfg.part,
+      code: cfg.code,
+      totalAttempts: subAttempts,
+      correctAttempts: subCorrect,
+      accuracy,
+      estimatedPercentile,
+      confidenceIndex,
+      volumeFactor,
+      consistencyFactor,
+      recencyFactor,
+      currentStreak,
+      flipCount,
+      lastAttemptDate,
+      statusBadge,
+    };
+
+    totalAttempts += subAttempts;
+    totalCorrect += subCorrect;
+    confidenceSum += confidenceIndex;
+
+    if (cfg.part === 'Part 1: General Aptitude') {
+      part1Attempts += subAttempts;
+      part1Correct += subCorrect;
+    } else {
+      part2Attempts += subAttempts;
+      part2Correct += subCorrect;
+    }
+  }
+
+  const overallAccuracy = totalAttempts > 0 ? Number(((totalCorrect / totalAttempts) * 100).toFixed(1)) : 0;
+  const part1AptitudeAccuracy = part1Attempts > 0 ? Number(((part1Correct / part1Attempts) * 100).toFixed(1)) : 0;
+  const part2ScienceAccuracy = part2Attempts > 0 ? Number(((part2Correct / part2Attempts) * 100).toFixed(1)) : 0;
+  const overallConfidenceIndex = Number((confidenceSum / NMAT_SUBJECT_LIST.length).toFixed(2));
+
+  const estimatedPercentile =
+    totalAttempts < 5
+      ? 50
+      : Math.min(99, Math.max(10, Math.round(overallAccuracy * 0.92 + 7 * overallConfidenceIndex)));
+
+  const weakestSubjects = NMAT_SUBJECT_LIST.filter(
+    (s) => breakdown[s].totalAttempts >= 5 && breakdown[s].accuracy < 70
+  ).sort((a, b) => breakdown[a].accuracy - breakdown[b].accuracy);
+
+  let status: NMATReadinessReport['status'] = 'gathering_data';
+  let statusLabel = 'Gathering NMAT Data';
+  let statusEmoji = '📊';
+  let statusDescription =
+    'Complete at least 10 NMAT practice items across Aptitude and Special Areas to estimate your NMAT percentile.';
+
+  if (totalAttempts >= 10) {
+    if (estimatedPercentile >= NMAT_TARGET_PERCENTILE && weakestSubjects.length === 0) {
+      status = 'ready';
+      statusLabel = 'Target 90+ Percentile On Track';
+      statusEmoji = '🎯';
+      statusDescription =
+        'Strong balance across both Part 1 (General Aptitude) and Part 2 (Special Areas). Keep sharpening speed and accuracy.';
+    } else if (estimatedPercentile >= 75) {
+      status = 'approaching';
+      statusLabel = 'Competitive — Approaching 90+';
+      statusEmoji = '📈';
+      statusDescription =
+        weakestSubjects.length > 0
+          ? `Solid baseline. Focus extra practice on ${weakestSubjects.slice(0, 2).join(' and ')} to push past the 90th percentile.`
+          : 'Solid progress across subjects. Continue timed practice sets to boost your estimated percentile.';
+    } else {
+      status = 'needs_reinforcement';
+      statusLabel = 'Needs Reinforcement';
+      statusEmoji = '⚠️';
+      statusDescription =
+        'Increase targeted drills across lower-scoring NMAT subtests to build speed and accuracy.';
+    }
+  }
+
+  return {
+    estimatedPercentile,
+    targetPercentile: NMAT_TARGET_PERCENTILE,
+    part1AptitudeAccuracy,
+    part2ScienceAccuracy,
+    overallAccuracy,
+    totalAttempts,
+    totalCorrect,
+    totalCardsTracked,
+    overallConfidenceIndex,
+    status,
+    statusLabel,
+    statusEmoji,
+    statusDescription,
+    weakestSubjects,
     subjectBreakdown: breakdown,
     generatedAt: new Date().toISOString(),
   };

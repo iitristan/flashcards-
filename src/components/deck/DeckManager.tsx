@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { X, Plus, Trash2, Edit3, Tag, Layers, Check, Search, AlertCircle, CheckCircle2, BookOpen, Filter, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Deck, Flashcard, DeckCategory, getCardProgressInfo } from '@/types';
-import { NMAT_SUBJECT_LIST } from '@/types/nmat';
+import { NMAT_SUBJECT_LIST, isNmatDeck, isNmatSubjectName } from '@/types/nmat';
 import { useNutriStore } from '@/lib/store/useNutriStore';
 import { toast } from 'sonner';
 import { cleanRawHtml } from '@/components/study/FormattedCardText';
@@ -66,17 +66,25 @@ export const DeckManager: React.FC<DeckManagerProps> = ({
   onClose
 }) => {
   const { currentTrack } = useNutriStore();
-  const availableCategories = (currentTrack === 'NMAT' ? NMAT_SUBJECT_LIST : CATEGORIES) as (DeckCategory | string)[];
-  const defaultCat = defaultCategory || (currentTrack === 'NMAT' ? 'Quantitative' : 'Clinical Nutrition');
+  const isNmat = initialDeck ? isNmatDeck(initialDeck) : currentTrack === 'NMAT';
+  const availableCategories = (isNmat ? NMAT_SUBJECT_LIST : CATEGORIES) as (DeckCategory | string)[];
+  const fallbackCat = isNmat ? 'Verbal' : 'Clinical Nutrition';
+  const defaultCat = (defaultCategory && availableCategories.includes(defaultCategory))
+    ? defaultCategory
+    : fallbackCat;
 
   // Deck form state
   const [title, setTitle] = useState(initialDeck?.title || '');
   const [description, setDescription] = useState(initialDeck?.description || '');
-  const [category, setCategory] = useState<DeckCategory | string>(initialDeck?.category || defaultCat);
-  const [icon, setIcon] = useState(initialDeck?.icon || (currentTrack === 'NMAT' ? 'Calculator' : 'Stethoscope'));
-  const [color, setColor] = useState(initialDeck?.color || (currentTrack === 'NMAT' ? '#0b63c5' : '#7FA98B'));
+  const [category, setCategory] = useState<DeckCategory | string>(
+    initialDeck?.category && (!isNmat || isNmatSubjectName(initialDeck.category))
+      ? initialDeck.category
+      : defaultCat
+  );
+  const [icon, setIcon] = useState(initialDeck?.icon || (isNmat ? 'Calculator' : 'Stethoscope'));
+  const [color, setColor] = useState(initialDeck?.color || (isNmat ? '#0b63c5' : '#7FA98B'));
   const [tagInput, setTagInput] = useState('');
-  const [tags, setTags] = useState<string[]>(initialDeck?.tags || (currentTrack === 'NMAT' ? ['NMAT', 'track:nmat'] : ['MNT']));
+  const [tags, setTags] = useState<string[]>(initialDeck?.tags || (isNmat ? ['NMAT', 'track:nmat'] : ['MNT']));
 
   // Card editor state
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
@@ -385,7 +393,7 @@ export const DeckManager: React.FC<DeckManagerProps> = ({
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Clinical Nutrition & MNT"
+                  placeholder={isNmat ? 'e.g. NMAT Biology & Cell Physiology' : 'e.g. Clinical Nutrition & MNT'}
                   className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-surface)] border-2 border-[var(--border-color)] focus:border-[var(--primary)] outline-none text-sm font-semibold text-[var(--text-main)]"
                 />
               </div>
@@ -399,7 +407,7 @@ export const DeckManager: React.FC<DeckManagerProps> = ({
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="e.g. Renal nutrition, enteral/parenteral feeding, and diabetes MNT formulas."
+                  placeholder={isNmat ? 'e.g. Molecular genetics, physiology, and ecology concepts.' : 'e.g. Renal nutrition, enteral/parenteral feeding, and diabetes MNT formulas.'}
                   className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-surface)] border-2 border-[var(--border-color)] focus:border-[var(--primary)] outline-none text-sm text-[var(--text-main)] resize-none"
                 />
               </div>
@@ -477,7 +485,7 @@ export const DeckManager: React.FC<DeckManagerProps> = ({
                     value={tagInput}
                     onChange={(e) => setTagInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddTag())}
-                    placeholder="e.g. CKD, Vitamins, Atwater"
+                    placeholder={isNmat ? 'e.g. BIO, Genetics, Stoichiometry' : 'e.g. CKD, Vitamins, Atwater'}
                     className="flex-1 px-4 py-2 rounded-2xl bg-[var(--bg-surface)] border-2 border-[var(--border-color)] focus:border-[var(--primary)] outline-none text-xs font-semibold text-[var(--text-main)]"
                   />
                   <button

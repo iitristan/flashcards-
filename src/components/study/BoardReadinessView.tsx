@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   AlertTriangle,
   Sparkles,
@@ -9,27 +9,41 @@ import {
   X,
   RotateCcw,
   AlertCircle,
-  Search,
-  ArrowUpDown,
   SlidersHorizontal,
   Tag,
   Check,
-  Info
+  Target,
 } from "lucide-react";
 import { useBoardReadiness } from "@/lib/hooks/useBoardReadiness";
 import { useNutriStore } from "@/lib/store/useNutriStore";
-import { getSubjectMissedCards } from "@/lib/services/boardReadinessService";
+import {
+  buildLatestLogMap,
+  resolveCardSubject,
+  resolveNmatCardSubject,
+} from "@/lib/services/boardReadinessService";
 import {
   NDLESubject,
   NDLE_SUBJECT_LIST,
   NDLE_SUBJECT_CONFIGS,
 } from "@/types/ndle";
+import {
+  NMATSubject,
+  NMAT_SUBJECT_LIST,
+  NMAT_SUBJECT_CONFIGS,
+  NMAT_VOLUME_TARGET,
+  isNmatDeck,
+} from "@/types/nmat";
 
-import { CardFilterOption, CardSortOption, DEFAULT_CARD_GROUP_FILTERS } from "@/types";
+import {
+  CardFilterOption,
+  CardSortOption,
+  DEFAULT_CARD_GROUP_FILTERS,
+  NMAT_DEFAULT_CARD_GROUP_FILTERS,
+} from "@/types";
 
 interface BoardReadinessViewProps {
   onStartSubjectPractice?: (
-    subject: NDLESubject,
+    subject: NDLESubject | NMATSubject,
     searchQuery?: string,
     filter?: CardFilterOption,
     sort?: CardSortOption,
@@ -46,11 +60,12 @@ interface BoardReadinessViewProps {
 
 export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
   onStartSubjectPractice,
-  initialSearchQuery = "",
   onOpenFilterManager,
 }) => {
   const {
+    currentTrack,
     report,
+    nmatReport,
     reviewLogs,
     isLoadingLogs,
     isCategorizing,
@@ -66,59 +81,142 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
     startPracticeAreaSession,
     preferences,
     deckCheckpoints,
-    getDeckCheckpoint,
     clearDeckCheckpoint,
     cardGroupFilters,
+    nmatGroupFilters,
     updateGroupFilterConfig,
     toggleGroupFilterItem
   } = useNutriStore();
   const isDark = preferences.theme === "dark";
+  const isNmat = currentTrack === "NMAT";
 
   const [activeMetricView, setActiveMetricView] = useState<"probability" | "gwa">(
     "probability"
   );
+  const [nmatMetricView, setNmatMetricView] = useState<"percentile" | "accuracy">(
+    "percentile"
+  );
   const [showCategorizeModal, setShowCategorizeModal] = useState(false);
   const [categorizeMessage, setCategorizeMessage] = useState<string | null>(null);
-  const [selectedSubjectModal, setSelectedSubjectModal] = useState<NDLESubject | null>(null);
-  const [expandedFilterSubject, setExpandedFilterSubject] = useState<NDLESubject | null>(null);
+  const [selectedSubjectModal, setSelectedSubjectModal] = useState<NDLESubject | NMATSubject | null>(null);
+  const [expandedFilterSubject, setExpandedFilterSubject] = useState<NDLESubject | NMATSubject | null>(null);
+
+  // Reset modals/drawers when switching between NDLE and NMAT
+  useEffect(() => {
+    setSelectedSubjectModal(null);
+    setExpandedFilterSubject(null);
+  }, [currentTrack]);
 
   // Auto-refresh readiness stats whenever view mounts
   useEffect(() => {
     refresh();
   }, [refresh]);
 
-  const getSubjectCheckpoint = (subjectName: NDLESubject) => {
-    const cfg = NDLE_SUBJECT_CONFIGS[subjectName];
-    const pDeckId = `practice-area-${cfg.code}`;
-    const cp = deckCheckpoints[pDeckId] || getDeckCheckpoint(pDeckId);
+  // Single-pass memoized missed counts for all subjects in the active track (avoids O(N*M) recalculation on every click)
+  const missedCountsBySubject = useMemo(() => {
+    const counts = new Map<string, number>();
+    const latestLogMap = buildLatestLogMap(reviewLogs);
+
+    if (isNmat) {
+      for (const s of NMAT_SUBJECT_LIST) counts.set(s, 0);
+      const nmatDecks = decks.filter((d) => isNmatDeck(d));
+      const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
+      if (activeSession?.results) {
+        for (const r of activeSession.results) activeMap.set(r.cardId, r);
+      }
+      for (const deck of nmatDecks) {
+        for (const card of deck.cards || []) {
+          const subj = resolveNmatCardSubject(card, deck.category);
+          const cpId = `practice-area-${NMAT_SUBJECT_CONFIGS[subj].code}`;
+          const cp = deckCheckpoints[cpId];
+          const cpResult = cp?.results?.find((r) => r.cardId === card.id);
+          let isMissed = false;
+          if (activeSession?.deckId === cpId && activeMap.has(card.id)) {
+            const r = activeMap.get(card.id)!;
+            isMissed = !r.isCorrect || r.rating === "again" || r.rating === "hard";
+          } else if (cpResult) {
+            isMissed = !cpResult.isCorrect || cpResult.rating === "again" || cpResult.rating === "hard";
+          } else if (latestLogMap.has(card.id)) {
+            const log = latestLogMap.get(card.id)!;
+            isMissed = !log.isCorrect || log.rating === "again" || log.rating === "hard";
+          } else if (card.lastReviewedAt) {
+            isMissed = (card.sm2?.repetitions || 0) === 0;
+          }
+          if (isMissed) counts.set(subj, (counts.get(subj) || 0) + 1);
+        }
+      }
+    } else {
+      for (const s of NDLE_SUBJECT_LIST) counts.set(s, 0);
+      const ndleDecks = decks.filter((d) => !isNmatDeck(d));
+      const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
+      if (activeSession?.results) {
+        for (const r of activeSession.results) activeMap.set(r.cardId, r);
+      }
+      for (const deck of ndleDecks) {
+        for (const card of deck.cards || []) {
+          const subj = resolveCardSubject(card, deck.category);
+          const cpId = `practice-area-${NDLE_SUBJECT_CONFIGS[subj].code}`;
+          const cp = deckCheckpoints[cpId];
+          const cpResult = cp?.results?.find((r) => r.cardId === card.id);
+          let isMissed = false;
+          if (activeSession?.deckId === cpId && activeMap.has(card.id)) {
+            const r = activeMap.get(card.id)!;
+            isMissed = !r.isCorrect || r.rating === "again" || r.rating === "hard";
+          } else if (cpResult) {
+            isMissed = !cpResult.isCorrect || cpResult.rating === "again" || cpResult.rating === "hard";
+          } else if (latestLogMap.has(card.id)) {
+            const log = latestLogMap.get(card.id)!;
+            isMissed = !log.isCorrect || log.rating === "again" || log.rating === "hard";
+          } else if (card.lastReviewedAt) {
+            isMissed = (card.sm2?.repetitions || 0) === 0;
+          }
+          if (isMissed) counts.set(subj, (counts.get(subj) || 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [isNmat, decks, reviewLogs, deckCheckpoints, activeSession]);
+
+  const getSubjectCheckpoint = (subjectName: NDLESubject | NMATSubject) => {
+    const code = isNmat
+      ? NMAT_SUBJECT_CONFIGS[subjectName as NMATSubject]?.code
+      : NDLE_SUBJECT_CONFIGS[subjectName as NDLESubject]?.code;
+    if (!code) return null;
+    const pDeckId = `practice-area-${code}`;
+    const cp = deckCheckpoints[pDeckId];
     if (!cp) return null;
-    // Guard: If completed or past queue length, clean it up and treat as completed
     if (cp.isCompleted || (cp.cardsQueue && cp.cardsQueue.length > 0 && cp.currentIndex >= cp.cardsQueue.length)) {
-      clearDeckCheckpoint(pDeckId);
       return null;
     }
     return cp;
   };
 
-  const getSubjectWrongCount = (subjectName: NDLESubject) => {
-    const cfg = NDLE_SUBJECT_CONFIGS[subjectName];
-    const pDeckId = `practice-area-${cfg.code}`;
-    const cp = deckCheckpoints[pDeckId] || getDeckCheckpoint(pDeckId);
-
-    // Calculate strictly using getSubjectMissedCards scoped to this subject
-    const missedCards = getSubjectMissedCards(
-      subjectName,
-      decks,
-      reviewLogs,
-      cp?.results,
-      activeSession?.deckId === pDeckId ? activeSession.results : undefined
-    );
-    return missedCards.length;
+  const getSubjectWrongCount = (subjectName: NDLESubject | NMATSubject) => {
+    return missedCountsBySubject.get(subjectName) || 0;
   };
 
-  // Handle starting targeted practice for an NDLE subject with its own independent filters
+  const getGroupKeyForSubject = (subject: NDLESubject | NMATSubject): string => {
+    if (isNmat) {
+      const code = NMAT_SUBJECT_CONFIGS[subject as NMATSubject]?.code || "VERB";
+      switch (code) {
+        case "VERB": return "verb";
+        case "INDUC": return "induc";
+        case "QUANT": return "quant";
+        case "PERC": return "perc";
+        case "BIO": return "bio";
+        case "PHYS": return "phys";
+        case "SOCSCI": return "socsci";
+        case "CHEM": return "chem";
+        default: return "verb";
+      }
+    }
+    const cfg = NDLE_SUBJECT_CONFIGS[subject as NDLESubject];
+    return cfg?.code === "NBCD" ? "nbcd" : cfg?.code === "CPHN" ? "cphn" : "ffss";
+  };
+
+  // Handle starting targeted practice for an NDLE or NMAT subject with its own independent filters
   const handlePracticeSubject = (
-    subject: NDLESubject,
+    subject: NDLESubject | NMATSubject,
     options?: {
       resume?: boolean;
       startFresh?: boolean;
@@ -126,13 +224,14 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
       limit?: number;
     }
   ) => {
-    const cfg = NDLE_SUBJECT_CONFIGS[subject];
-    const groupKey = cfg?.code === 'NBCD' ? 'nbcd' : cfg?.code === 'CPHN' ? 'cphn' : 'ffss';
-    const group = cardGroupFilters[groupKey] || DEFAULT_CARD_GROUP_FILTERS[groupKey];
+    const groupKey = getGroupKeyForSubject(subject);
+    const group = isNmat
+      ? (nmatGroupFilters[groupKey] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupKey])
+      : (cardGroupFilters[groupKey] || DEFAULT_CARD_GROUP_FILTERS[groupKey]);
 
-    const sort = group?.activeSort || 'default';
-    const filter = options?.missedOnly ? 'wrong' : (group?.stageFilter || 'all');
-    const search = (group?.searchQuery || '').trim();
+    const sort = group?.activeSort || "default";
+    const filter = options?.missedOnly ? "wrong" : (group?.stageFilter || "all");
+    const search = (group?.searchQuery || "").trim();
 
     if (onStartSubjectPractice) {
       onStartSubjectPractice(subject, search, filter, sort, options);
@@ -170,11 +269,14 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
     }
   };
 
-  // Responsive circular gauge metrics
-  const displayScore =
-    activeMetricView === "probability"
-      ? report.passingProbability
-      : Math.round(report.gwa);
+  // Responsive circular gauge metrics (switches cleanly between NDLE and NMAT)
+  const displayScore = isNmat
+    ? (nmatMetricView === "percentile"
+        ? nmatReport.estimatedPercentile
+        : Math.round(nmatReport.overallAccuracy))
+    : (activeMetricView === "probability"
+        ? report.passingProbability
+        : Math.round(report.gwa));
 
   // SVG dimensions for smooth responsiveness & spacious aesthetic
   const size = 220;
@@ -184,8 +286,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
   const strokeDashoffset =
     circumference - (Math.min(100, Math.max(0, displayScore)) / 100) * circumference;
 
-  // Curated, theme-resilient color palette matching inspiration reference
-  let arcHexColor = "#F97316"; // warm orange
+  let arcHexColor = "#F97316";
   let centerTextColor = isDark ? "text-orange-400" : "text-orange-600";
   let pillClasses = isDark
     ? "bg-[#351C12] text-[#FDBA74] border-[#542813]"
@@ -193,7 +294,29 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
   let emoji = "😐";
   let statusText = "Needs reinforcement";
 
-  if (report.status === "ready") {
+  if (isNmat) {
+    emoji = nmatReport.statusEmoji;
+    statusText = nmatReport.statusLabel;
+    if (nmatReport.status === "ready") {
+      arcHexColor = "#0284c7";
+      centerTextColor = isDark ? "text-sky-400" : "text-sky-600";
+      pillClasses = isDark
+        ? "bg-[#0B233D] text-[#7DD3FC] border-[#164E63]"
+        : "bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]";
+    } else if (nmatReport.status === "approaching") {
+      arcHexColor = "#10B981";
+      centerTextColor = isDark ? "text-emerald-400" : "text-emerald-600";
+      pillClasses = isDark
+        ? "bg-[#093325] text-[#6EE7B7] border-[#0D4A36]"
+        : "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]";
+    } else if (nmatReport.status === "gathering_data") {
+      arcHexColor = isDark ? "#64748B" : "#94A3B8";
+      centerTextColor = isDark ? "text-slate-400" : "text-slate-600";
+      pillClasses = isDark
+        ? "bg-[#1E293B] text-[#CBD5E1] border-[#334155]"
+        : "bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]";
+    }
+  } else if (report.status === "ready") {
     arcHexColor = "#10B981"; // emerald green
     centerTextColor = isDark ? "text-emerald-400" : "text-emerald-600";
     pillClasses = isDark
@@ -219,6 +342,529 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
       : "bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]";
     emoji = "📊";
     statusText = "Gathering exam data";
+  }
+
+  if (isNmat) {
+    return (
+      <div className="w-full max-w-2xl sm:max-w-3xl mx-auto py-6 sm:py-8 px-4 sm:px-6 space-y-7 sm:space-y-8 animate-in fade-in duration-300">
+        {/* NMAT HERO GAUGE */}
+        <div className="flex flex-col items-center justify-center text-center space-y-4 pt-2 sm:pt-4 pb-1">
+          <div className="relative flex items-center justify-center">
+            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="transform -rotate-90">
+              <circle
+                fill="none"
+                strokeWidth={stroke}
+                r={radius}
+                cx={size / 2}
+                cy={size / 2}
+                style={{ stroke: isDark ? "#242C3D" : "#EEF2F6" }}
+              />
+              <circle
+                fill="none"
+                strokeWidth={stroke}
+                strokeDasharray={`${circumference} ${circumference}`}
+                style={{ strokeDashoffset, stroke: arcHexColor }}
+                strokeLinecap="round"
+                r={radius}
+                cx={size / 2}
+                cy={size / 2}
+                className="transition-all duration-700 ease-out"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none px-4">
+              <span className={`text-5xl sm:text-6xl font-black tracking-tight leading-none ${centerTextColor}`}>
+                {nmatMetricView === "percentile" ? `${displayScore}` : `${displayScore}%`}
+              </span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mt-1">
+                {nmatMetricView === "percentile" ? "Est. Percentile" : "Accuracy"}
+              </span>
+              <span className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums text-center max-w-[170px] leading-tight">
+                {nmatReport.totalAttempts > 0
+                  ? `${nmatReport.totalCorrect} of ${nmatReport.totalAttempts} correct`
+                  : "No NMAT attempts yet"}
+              </span>
+            </div>
+          </div>
+
+          <div className={`inline-flex items-center gap-2 px-5 py-2 rounded-full border text-xs sm:text-sm font-bold shadow-xs transition-all mt-1 ${pillClasses}`}>
+            <span className="text-base leading-none">{emoji}</span>
+            <span>{statusText}</span>
+          </div>
+
+          <p className="text-xs text-muted-foreground max-w-md">{nmatReport.statusDescription}</p>
+
+          <div className="flex items-center gap-1.5 pt-1.5">
+            <div className="flex items-center p-0.5 rounded-xl bg-muted/80 border border-border/50 text-[11px] font-bold">
+              <button
+                onClick={() => setNmatMetricView("percentile")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  nmatMetricView === "percentile"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Est. Percentile
+              </button>
+              <button
+                onClick={() => setNmatMetricView("accuracy")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  nmatMetricView === "accuracy"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Raw Accuracy
+              </button>
+            </div>
+            <button
+              onClick={() => refresh()}
+              aria-label="Refresh NMAT calculations"
+              title="Refresh metrics"
+              className="p-1.5 rounded-xl border border-border/50 bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingLogs ? "animate-spin text-primary" : ""}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* NMAT SUBJECT BREAKDOWN (8 Official Subtests) */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-[11px] sm:text-xs font-bold tracking-widest text-muted-foreground uppercase">
+              BY NMAT SUBTEST (8 AREAS)
+            </h3>
+            {onOpenFilterManager && (
+              <button
+                type="button"
+                onClick={onOpenFilterManager}
+                className="text-[11px] font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Manage NMAT Filters</span>
+              </button>
+            )}
+          </div>
+
+          <div className="p-3 sm:p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-between gap-3 text-xs shadow-2xs">
+            <div className="flex items-center gap-2">
+              <Target className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span className="text-[11px] text-[var(--text-muted)]">
+                <strong>NMAT Target:</strong> Aim for <strong>90+ Percentile</strong> across Part 1 (General Aptitude) and Part 2 (Special Areas).
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] rounded-3xl border border-[var(--border-color)] p-4 sm:p-6 shadow-[var(--card-shadow)] space-y-6">
+            {NMAT_SUBJECT_LIST.map((subjectName) => {
+              const perf = nmatReport.subjectBreakdown[subjectName];
+              const config = NMAT_SUBJECT_CONFIGS[subjectName];
+              const groupKey = getGroupKeyForSubject(subjectName);
+              const groupConfig = nmatGroupFilters[groupKey] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupKey];
+              const isDrawerOpen = expandedFilterSubject === subjectName;
+
+              const checkpoint = getSubjectCheckpoint(subjectName);
+              const hasCheckpoint = Boolean(
+                checkpoint &&
+                !checkpoint.isCompleted &&
+                checkpoint.cardsQueue &&
+                checkpoint.cardsQueue.length > 0 &&
+                checkpoint.currentIndex < checkpoint.cardsQueue.length &&
+                (checkpoint.currentIndex > 0 || (checkpoint.results || []).length > 0)
+              );
+              const wrongCount = getSubjectWrongCount(subjectName);
+
+              let barColor = config.color;
+              let textColorClass = isDark ? "text-sky-400" : "text-sky-600";
+              if (perf.totalAttempts === 0) {
+                barColor = isDark ? "#475569" : "#94A3B8";
+                textColorClass = isDark ? "text-slate-400" : "text-slate-600";
+              } else if (perf.accuracy >= 75) {
+                barColor = "#10B981";
+                textColorClass = isDark ? "text-emerald-400" : "text-emerald-600";
+              } else if (perf.accuracy >= 60) {
+                barColor = "#F97316";
+                textColorClass = isDark ? "text-orange-400" : "text-orange-600";
+              } else {
+                barColor = "#EF4444";
+                textColorClass = isDark ? "text-red-400" : "text-red-600";
+              }
+
+              const activeFilterCount = (groupConfig?.filters || []).filter((f) => f.enabled).length;
+              const totalFilterCount = (groupConfig?.filters || []).length;
+
+              return (
+                <div key={subjectName} className="space-y-2.5 pb-4 border-b border-[var(--border-subtle)] last:border-b-0 last:pb-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
+                      <span className="text-sm">{config.emoji}</span>
+                      <span className="font-bold text-xs sm:text-sm text-foreground leading-snug">
+                        {groupConfig?.name || subjectName}
+                      </span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+                        {config.part}
+                      </span>
+                    </div>
+                    <span className={`text-sm sm:text-base font-black tabular-nums shrink-0 ${textColorClass}`}>
+                      {Math.round(perf.accuracy)}%
+                    </span>
+                  </div>
+
+                  <div
+                    className="w-full h-3 sm:h-3.5 rounded-full overflow-hidden p-0.5"
+                    style={{ backgroundColor: isDark ? "#242C3D" : "#EEF2F6" }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-700 ease-out"
+                      style={{
+                        backgroundColor: barColor,
+                        width: `${Math.min(100, Math.max(3, perf.accuracy))}%`,
+                      }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-muted-foreground pt-0.5 flex-wrap gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface-subtle)] text-[var(--text-main)] font-bold border border-[var(--border-color)]">
+                        {config.testLabel}
+                      </span>
+                      <span>•</span>
+                      <span className="font-medium text-foreground">
+                        {perf.totalAttempts} / {NMAT_VOLUME_TARGET} target items
+                      </span>
+                      {perf.totalAttempts > 0 && (
+                        <>
+                          <span>•</span>
+                          <span className="font-semibold text-sky-600 dark:text-sky-400">
+                            Est. {perf.estimatedPercentile}th pct
+                          </span>
+                        </>
+                      )}
+                      {hasCheckpoint && checkpoint && (
+                        <>
+                          <span>•</span>
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold bg-[var(--primary-light)] text-[var(--primary)] border border-[var(--primary)]/30 text-[10px]">
+                            <span>Paused at Q{checkpoint.currentIndex + 1}/{checkpoint.cardsQueue?.length || NMAT_VOLUME_TARGET}</span>
+                          </span>
+                        </>
+                      )}
+                      {wrongCount > 0 && (
+                        <>
+                          <span>•</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSubjectModal(subjectName)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 hover:scale-105 transition-transform cursor-pointer text-[10px]"
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            <span>{wrongCount} Missed Questions</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedFilterSubject(isDrawerOpen ? null : subjectName)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                          isDrawerOpen
+                            ? "border-[var(--primary)] bg-[var(--primary-light)] text-[var(--primary)]"
+                            : "border-[var(--border-color)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface)]"
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>Filters ({activeFilterCount}/{totalFilterCount})</span>
+                      </button>
+
+                      <button
+                        onClick={() => setSelectedSubjectModal(subjectName)}
+                        className={`inline-flex items-center gap-1.5 font-bold transition-all cursor-pointer px-3 py-1 rounded-xl text-xs ${
+                          hasCheckpoint
+                            ? "bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] shadow-xs"
+                            : "text-primary hover:opacity-80 bg-[var(--primary-light)]/40 hover:bg-[var(--primary-light)]"
+                        }`}
+                      >
+                        <span>{hasCheckpoint ? `Continue (Q${checkpoint ? checkpoint.currentIndex + 1 : 1})` : "Practice"}</span>
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isDrawerOpen && groupConfig && (
+                    <div className="mt-2.5 p-3.5 sm:p-4 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-color)] space-y-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-extrabold text-[var(--text-main)] flex items-center gap-1.5">
+                          <Tag className="w-3.5 h-3.5 text-[var(--primary)]" />
+                          <span>Filter & Sort for {config.shortTitle}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedFilterSubject(null)}
+                          className="text-[var(--text-subtle)] hover:text-[var(--text-main)] text-xs cursor-pointer"
+                        >
+                          ✕ Close
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold text-[var(--text-muted)] uppercase">
+                            Practice Sort Order
+                          </label>
+                          <select
+                            value={groupConfig.activeSort}
+                            onChange={(e) => updateGroupFilterConfig(groupKey, { activeSort: e.target.value as CardSortOption })}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-main)] outline-none"
+                          >
+                            <option value="default">Shuffled (Exam Order)</option>
+                            <option value="newest">Newest Added Card</option>
+                            <option value="progress-asc">Unseen / In Learning First</option>
+                            <option value="progress-desc">Mastered First</option>
+                            <option value="difficulty">By Difficulty (Hard First)</option>
+                            <option value="most-reviewed">Most Reviewed First</option>
+                            <option value="alphabetical">Alphabetical (A-Z)</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold text-[var(--text-muted)] uppercase">
+                            Card Learning Stage
+                          </label>
+                          <select
+                            value={groupConfig.stageFilter}
+                            onChange={(e) => updateGroupFilterConfig(groupKey, { stageFilter: e.target.value as CardFilterOption })}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-main)] outline-none"
+                          >
+                            <option value="all">All Stages (Full Pool)</option>
+                            <option value="unseen">🆕 Unseen / New Cards</option>
+                            <option value="learning">🔄 Learning Stage</option>
+                            <option value="developing">📈 Developing Recall</option>
+                            <option value="mastered">🏆 Mastered Cards</option>
+                            <option value="due">⏰ Due Today</option>
+                            <option value="wrong">❌ Wrong Answers</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
+                          Included NMAT Subtopics (click to toggle):
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {groupConfig.filters.map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => toggleGroupFilterItem(groupKey, f.id)}
+                              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
+                                f.enabled
+                                  ? "bg-[var(--primary)] text-white border-[var(--primary)] shadow-2xs"
+                                  : "bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)] opacity-60 hover:opacity-100"
+                              }`}
+                            >
+                              {f.enabled && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                              <span>{f.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* NMAT Practice Area Modal */}
+        {selectedSubjectModal && NMAT_SUBJECT_CONFIGS[selectedSubjectModal as NMATSubject] && (() => {
+          const modalSubj = selectedSubjectModal as NMATSubject;
+          const modalConfig = NMAT_SUBJECT_CONFIGS[modalSubj];
+          const modalCheckpoint = getSubjectCheckpoint(modalSubj);
+          const modalHasCheckpoint = Boolean(
+            modalCheckpoint &&
+            !modalCheckpoint.isCompleted &&
+            modalCheckpoint.cardsQueue &&
+            modalCheckpoint.cardsQueue.length > 0 &&
+            modalCheckpoint.currentIndex < modalCheckpoint.cardsQueue.length &&
+            (modalCheckpoint.currentIndex > 0 || (modalCheckpoint.results || []).length > 0)
+          );
+          const modalWrongCount = getSubjectWrongCount(modalSubj);
+          const totalQ = modalCheckpoint?.cardsQueue?.length || NMAT_VOLUME_TARGET;
+
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+              <div className="bg-[var(--bg-surface)] rounded-3xl border border-[var(--border-color)] shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                        NMAT Official Practice
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--bg-surface-subtle)] text-[var(--text-main)] border border-[var(--border-color)]">
+                        {modalConfig.part}
+                      </span>
+                    </div>
+                    <h3 className="text-base sm:text-lg font-black text-[var(--text-main)]">
+                      {modalConfig.emoji} {modalConfig.shortTitle}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubjectModal(null)}
+                    className="p-1 rounded-lg text-[var(--text-subtle)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  {modalHasCheckpoint && modalCheckpoint && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSubjectModal(null);
+                        handlePracticeSubject(modalSubj, { resume: true });
+                      }}
+                      className="w-full p-3.5 rounded-2xl border-2 border-[var(--primary)] bg-[var(--primary-light)]/30 hover:bg-[var(--primary-light)]/60 text-left flex items-center gap-3 transition-all cursor-pointer"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[var(--primary)] text-white flex items-center justify-center flex-shrink-0">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <span className="font-bold text-sm text-[var(--text-main)] block">
+                          Resume at Question {modalCheckpoint.currentIndex + 1} of {totalQ}
+                        </span>
+                        <span className="text-xs text-[var(--text-muted)] block mt-0.5">
+                          Continue your saved NMAT session
+                        </span>
+                      </div>
+                    </button>
+                  )}
+
+                  {modalWrongCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSubjectModal(null);
+                        handlePracticeSubject(modalSubj, { missedOnly: true, startFresh: true });
+                      }}
+                      className="w-full p-3.5 rounded-2xl border-2 border-rose-300 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/30 text-left flex items-center gap-3 transition-all cursor-pointer"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-rose-500 text-white flex items-center justify-center flex-shrink-0">
+                        <AlertCircle className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <span className="font-bold text-sm text-[var(--text-main)] block">
+                          Practice Wrong Answers Only ({modalWrongCount} Missed)
+                        </span>
+                        <span className="text-xs text-[var(--text-muted)] block mt-0.5">
+                          Target your missed items in {modalConfig.shortTitle}
+                        </span>
+                      </div>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pDeckId = `practice-area-${modalConfig.code}`;
+                      clearDeckCheckpoint(pDeckId);
+                      setSelectedSubjectModal(null);
+                      handlePracticeSubject(modalSubj, { limit: NMAT_VOLUME_TARGET, startFresh: true });
+                    }}
+                    className="w-full p-3.5 rounded-2xl border-2 border-sky-500/40 bg-sky-50/40 dark:bg-sky-950/20 hover:border-sky-500 text-left flex items-center gap-3 transition-all cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center flex-shrink-0">
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="font-bold text-sm text-[var(--text-main)] block">
+                        Standard 30-Item NMAT Set
+                      </span>
+                      <span className="text-xs text-[var(--text-muted)] block mt-0.5">
+                        Prioritizes unseen &amp; due {modalConfig.shortTitle} items
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pDeckId = `practice-area-${modalConfig.code}`;
+                      clearDeckCheckpoint(pDeckId);
+                      setSelectedSubjectModal(null);
+                      handlePracticeSubject(modalSubj, { startFresh: true });
+                    }}
+                    className="w-full p-3.5 rounded-2xl border border-[var(--border-color)] hover:border-sky-500 text-left flex items-center gap-3 transition-all cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center flex-shrink-0">
+                      <RotateCcw className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="font-bold text-sm text-[var(--text-main)] block">
+                        All {modalConfig.shortTitle} Questions
+                      </span>
+                      <span className="text-xs text-[var(--text-muted)] block mt-0.5">
+                        Drill through every available question in this subtest
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                <div className="pt-2 flex items-center justify-end border-t border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubjectModal(null)}
+                    className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* NMAT BOTTOM SUMMARY STATS */}
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-color)] p-3 sm:p-4 text-center space-y-0.5 shadow-[var(--card-shadow)]">
+            <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+              Est. Percentile
+            </div>
+            <div className="text-lg sm:text-2xl font-black text-sky-600 dark:text-sky-400 tabular-nums">
+              {nmatReport.estimatedPercentile}th
+            </div>
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground font-medium">
+              Target &ge; {nmatReport.targetPercentile}th
+            </p>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-color)] p-3 sm:p-4 text-center space-y-0.5 shadow-[var(--card-shadow)]">
+            <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+              Part 1 / Part 2
+            </div>
+            <div className="text-lg sm:text-2xl font-black text-foreground tabular-nums">
+              {Math.round(nmatReport.part1AptitudeAccuracy)}% / {Math.round(nmatReport.part2ScienceAccuracy)}%
+            </div>
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground font-medium">
+              Aptitude / Science
+            </p>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-color)] p-3 sm:p-4 text-center space-y-0.5 shadow-[var(--card-shadow)]">
+            <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+              NMAT Items
+            </div>
+            <div className="text-lg sm:text-2xl font-black text-foreground tabular-nums">
+              {nmatReport.totalAttempts}
+            </div>
+            <p className="text-[9px] sm:text-[10px] text-muted-foreground font-medium">
+              {nmatReport.totalCorrect} correct
+            </p>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -670,9 +1316,10 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
       </div>
 
       {/* Practice Area Resume & Wrong Answers Modal */}
-      {selectedSubjectModal && (() => {
-        const modalConfig = NDLE_SUBJECT_CONFIGS[selectedSubjectModal];
-        const modalCheckpoint = getSubjectCheckpoint(selectedSubjectModal);
+      {selectedSubjectModal && NDLE_SUBJECT_CONFIGS[selectedSubjectModal as NDLESubject] && (() => {
+        const ndleModalSubj = selectedSubjectModal as NDLESubject;
+        const modalConfig = NDLE_SUBJECT_CONFIGS[ndleModalSubj];
+        const modalCheckpoint = getSubjectCheckpoint(ndleModalSubj);
         const modalHasCheckpoint = Boolean(
           modalCheckpoint &&
           !modalCheckpoint.isCompleted &&
@@ -681,7 +1328,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
           modalCheckpoint.currentIndex < modalCheckpoint.cardsQueue.length &&
           (modalCheckpoint.currentIndex > 0 || (modalCheckpoint.results || []).length > 0)
         );
-        const modalWrongCount = getSubjectWrongCount(selectedSubjectModal);
+        const modalWrongCount = getSubjectWrongCount(ndleModalSubj);
         const modalAnsweredCount = modalCheckpoint?.results?.length || modalCheckpoint?.currentIndex || 0;
         const totalQ = modalCheckpoint?.cardsQueue?.length || 30;
 
@@ -729,7 +1376,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const subj = selectedSubjectModal;
+                      const subj = ndleModalSubj;
                       setSelectedSubjectModal(null);
                       handlePracticeSubject(subj, { resume: true });
                     }}
@@ -759,7 +1406,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const subj = selectedSubjectModal;
+                      const subj = ndleModalSubj;
                       setSelectedSubjectModal(null);
                       handlePracticeSubject(subj, { missedOnly: true, startFresh: true });
                     }}
@@ -805,7 +1452,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const subj = selectedSubjectModal;
+                    const subj = ndleModalSubj;
                     const pDeckId = `practice-area-${modalConfig.code}`;
                     clearDeckCheckpoint(pDeckId);
                     setSelectedSubjectModal(null);
@@ -835,7 +1482,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const subj = selectedSubjectModal;
+                    const subj = ndleModalSubj;
                     const pDeckId = `practice-area-${modalConfig.code}`;
                     clearDeckCheckpoint(pDeckId);
                     setSelectedSubjectModal(null);

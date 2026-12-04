@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { ArrowLeft, Volume2, VolumeX, Sparkles, BookOpen, CheckCircle2, Flame, Keyboard, X, SlidersHorizontal, ShieldCheck, AlertCircle } from 'lucide-react';
 import { StudyMode, Flashcard, CardSortOption, CardFilterOption, SparkleStyle, getCardProgressInfo } from '@/types';
 import { NDLESubject, NDLE_SUBJECT_CONFIGS } from '@/types/ndle';
+import { NMATSubject, NMAT_SUBJECT_CONFIGS, isNmatSubjectName } from '@/types/nmat';
 import { StudyTimer } from './StudyTimer';
 import { soundEffects } from '@/lib/soundEffects';
 import { useNutriStore } from '@/lib/store/useNutriStore';
@@ -17,7 +18,7 @@ interface StudyHeaderProps {
   timerDuration: number;
   soundEnabled: boolean;
   saveStatus?: 'idle' | 'saving' | 'saved' | 'error' | 'syncing';
-  practiceArea?: NDLESubject;
+  practiceArea?: NDLESubject | NMATSubject;
   currentCard?: Flashcard;
   activeSort?: CardSortOption;
   activeFilter?: CardFilterOption;
@@ -61,9 +62,17 @@ export const StudyHeader: React.FC<StudyHeaderProps> = ({
   const [showCustomizeMenu, setShowCustomizeMenu] = useState(false);
 
   const cardGroupFilters = useNutriStore((state) => state.cardGroupFilters);
-  const practiceConfig = practiceArea ? NDLE_SUBJECT_CONFIGS[practiceArea] : null;
+  const nmatGroupFilters = useNutriStore((state) => state.nmatGroupFilters);
+  const isNmatArea = isNmatSubjectName(practiceArea);
+  const practiceConfig = practiceArea
+    ? (isNmatArea
+        ? NMAT_SUBJECT_CONFIGS[practiceArea as NMATSubject]
+        : NDLE_SUBJECT_CONFIGS[practiceArea as NDLESubject])
+    : null;
   const customGroupName = practiceArea
-    ? Object.values(cardGroupFilters).find((g) => g.ndleSubject === practiceArea)?.name || practiceConfig?.name
+    ? (isNmatArea
+        ? Object.values(nmatGroupFilters).find((g) => g.nmatSubject === practiceArea)?.name || practiceConfig?.shortTitle
+        : Object.values(cardGroupFilters).find((g) => g.ndleSubject === practiceArea)?.name || (practiceConfig as { name?: string })?.name)
     : null;
   const cardProgress = currentCard ? getCardProgressInfo(currentCard) : null;
 
@@ -208,14 +217,24 @@ export const StudyHeader: React.FC<StudyHeaderProps> = ({
             <span
               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border shadow-2xs shrink-0"
               style={{
-                backgroundColor: practiceConfig.bgLight,
-                borderColor: practiceConfig.borderColor,
+                backgroundColor: isNmatArea
+                  ? (practiceConfig as import('@/types/nmat').NMATSubjectConfig).badgeBg
+                  : (practiceConfig as import('@/types/ndle').NDLESubjectConfig).bgLight,
+                borderColor: isNmatArea
+                  ? `${practiceConfig.color}40`
+                  : (practiceConfig as import('@/types/ndle').NDLESubjectConfig).borderColor,
                 color: practiceConfig.color,
               }}
               title={customGroupName || practiceConfig.name}
             >
               <ShieldCheck className="w-3 h-3" />
-              <span>{customGroupName ? `${customGroupName} (${practiceConfig.weightPercentage}%)` : `${practiceConfig.code} (${practiceConfig.weightPercentage}%)`}</span>
+              <span>
+                {isNmatArea
+                  ? `${customGroupName || practiceConfig.shortTitle}`
+                  : (customGroupName
+                      ? `${customGroupName} (${(practiceConfig as import('@/types/ndle').NDLESubjectConfig).weightPercentage}%)`
+                      : `${practiceConfig.code} (${(practiceConfig as import('@/types/ndle').NDLESubjectConfig).weightPercentage}%)`)}
+              </span>
             </span>
           )}
         </div>

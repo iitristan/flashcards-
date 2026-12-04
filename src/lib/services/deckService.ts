@@ -2,6 +2,7 @@ import { Deck, Flashcard, ReviewRating, DeckCategory, DeckPlaylist, StudyMode, S
 import { calculateSM2, computeDeckStats } from '@/lib/services/flashcardService';
 import { idbStorage } from '@/lib/storage/indexedDbStorage';
 import { classifyCardHeuristic } from '@/lib/services/ndleClassifierService';
+import { inferNmatSubjectFromText, isNmatDeck, isNmatSubjectName } from '@/types/nmat';
 
 
 const STORAGE_KEY_DECKS = 'nutrianki_decks_v1';
@@ -48,6 +49,35 @@ export interface IDeckService {
 
 class IndexedDbDeckService implements IDeckService {
   private cachedDecks: Deck[] | null = null;
+  private cachedLogs: StudyLogEntry[] | null = null;
+  private decksWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  private logsWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushBound = false;
+
+  private ensureUnloadFlush() {
+    if (this.flushBound || typeof window === 'undefined') return;
+    this.flushBound = true;
+    const flushNow = () => {
+      if (this.decksWriteTimer) {
+        clearTimeout(this.decksWriteTimer);
+        this.decksWriteTimer = null;
+        if (this.cachedDecks) {
+          idbStorage.setItem(STORAGE_KEY_DECKS, this.cachedDecks).catch(() => {});
+        }
+      }
+      if (this.logsWriteTimer) {
+        clearTimeout(this.logsWriteTimer);
+        this.logsWriteTimer = null;
+        if (this.cachedLogs) {
+          idbStorage.setItem(STORAGE_KEY_LOGS, this.cachedLogs).catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    });
+  }
 
   private async loadStoredDecks(): Promise<Deck[]> {
     if (this.cachedDecks !== null) {
@@ -59,7 +89,7 @@ class IndexedDbDeckService implements IDeckService {
       if (stored && Array.isArray(stored) && stored.length > 0) {
         this.cachedDecks = stored.map(deck => ({
           ...deck,
-          stats: computeDeckStats(deck.cards || [])
+          stats: deck.stats || computeDeckStats(deck.cards || [])
         }));
       } else {
         this.cachedDecks = [];
@@ -72,8 +102,27 @@ class IndexedDbDeckService implements IDeckService {
     return this.cachedDecks;
   }
 
-  private async saveStoredDecks(decks: Deck[]): Promise<void> {
+  private async saveStoredDecks(decks: Deck[], immediate = true): Promise<void> {
     this.cachedDecks = decks;
+    this.ensureUnloadFlush();
+
+    if (!immediate) {
+      if (this.decksWriteTimer) clearTimeout(this.decksWriteTimer);
+      this.decksWriteTimer = setTimeout(() => {
+        this.decksWriteTimer = null;
+        if (this.cachedDecks) {
+          idbStorage.setItem(STORAGE_KEY_DECKS, this.cachedDecks).catch((e) =>
+            console.error('Failed to flush decks to IndexedDB storage:', e)
+          );
+        }
+      }, 450);
+      return;
+    }
+
+    if (this.decksWriteTimer) {
+      clearTimeout(this.decksWriteTimer);
+      this.decksWriteTimer = null;
+    }
     try {
       await idbStorage.setItem(STORAGE_KEY_DECKS, decks);
     } catch (e) {
@@ -83,10 +132,7 @@ class IndexedDbDeckService implements IDeckService {
 
   public async getDecks(): Promise<Deck[]> {
     const decks = await this.loadStoredDecks();
-    return decks.map(d => ({
-      ...d,
-      stats: computeDeckStats(d.cards || [])
-    }));
+    return [...decks];
   }
 
   public async getDeckById(id: string): Promise<Deck | null> {
@@ -102,14 +148,26 @@ class IndexedDbDeckService implements IDeckService {
     const newDeckId = `deck-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
 
+    const activeTrack = (deckData as any).track || 
+      (typeof window !== 'undefined' && localStorage.getItem('nutriboard_exam_track_v1') === 'NMAT' ? 'NMAT' : 'NDLE');
+    const isNmat = activeTrack === 'NMAT' || isNmatDeck(deckData);
+
     const preparedCards: Flashcard[] = initialCards.map((c, idx) => {
-      const subject = c.ndleSubject || classifyCardHeuristic({
-        front: c.front || '',
-        back: c.back || '',
-        rationale: c.rationale || '',
-        tags: c.tags,
-        deckCategory: deckData.category
-      }).subject;
+      const ndleSubj = isNmat
+        ? undefined
+        : (c.ndleSubject || classifyCardHeuristic({
+            front: c.front || '',
+            back: c.back || '',
+            rationale: c.rationale || '',
+            tags: c.tags,
+            deckCategory: deckData.category
+          }).subject);
+
+      const nmatSubj = isNmat
+        ? (c.nmatSubject || (isNmatSubjectName(deckData.category)
+            ? deckData.category
+            : inferNmatSubjectFromText(`${deckData.title} ${c.front || ''} ${c.back || ''}`, 'Verbal')))
+        : undefined;
 
       return {
         id: c.id || `card-${Date.now()}-${idx}`,
@@ -119,7 +177,8 @@ class IndexedDbDeckService implements IDeckService {
         rationale: c.rationale || '',
         options: c.options && c.options.length > 0 ? c.options : [c.back || 'Answer', 'Option B', 'Option C', 'Option D'],
         tags: c.tags || deckData.tags || [],
-        ndleSubject: subject,
+        ndleSubject: ndleSubj,
+        nmatSubject: nmatSubj,
         difficulty: c.difficulty || 'medium',
         leitnerBox: c.leitnerBox || 1,
         sm2: c.sm2 || {
@@ -132,9 +191,6 @@ class IndexedDbDeckService implements IDeckService {
         updatedAt: now
       };
     });
-
-    const activeTrack = (deckData as any).track || 
-      (typeof window !== 'undefined' && localStorage.getItem('nutriboard_exam_track_v1') === 'NMAT' ? 'NMAT' : 'NDLE');
 
     const newDeck: Deck = {
       ...deckData,
@@ -185,19 +241,29 @@ class IndexedDbDeckService implements IDeckService {
     if (!deck) throw new Error(`Deck with id ${deckId} not found`);
 
     const now = new Date().toISOString();
-    const subject = cardData.ndleSubject || classifyCardHeuristic({
-      front: cardData.front || '',
-      back: cardData.back || '',
-      rationale: cardData.rationale || '',
-      tags: cardData.tags,
-      deckCategory: deck.category
-    }).subject;
+    const isNmat = isNmatDeck(deck);
+    const subject = isNmat
+      ? undefined
+      : (cardData.ndleSubject || classifyCardHeuristic({
+          front: cardData.front || '',
+          back: cardData.back || '',
+          rationale: cardData.rationale || '',
+          tags: cardData.tags,
+          deckCategory: deck.category
+        }).subject);
+
+    const nmatSubject = isNmat
+      ? (cardData.nmatSubject || (isNmatSubjectName(deck.category)
+          ? deck.category
+          : inferNmatSubjectFromText(`${deck.title} ${cardData.front || ''} ${cardData.back || ''}`, 'Verbal')))
+      : undefined;
 
     const newCard: Flashcard = {
       ...cardData,
       id: `card-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       deckId,
       ndleSubject: subject,
+      nmatSubject,
       options: cardData.options && cardData.options.length === 4 ? cardData.options : [cardData.back, 'Option B', 'Option C', 'Option D'],
       tags: cardData.tags || deck.tags || [],
       sm2: {
@@ -336,21 +402,12 @@ class IndexedDbDeckService implements IDeckService {
 
     deck.stats = computeDeckStats(deck.cards);
     deck.updatedAt = now.toISOString();
-    await this.saveStoredDecks(decks);
+    // Update cachedDecks immediately and debounce the heavy IndexedDB write so card clicks never lag
+    void this.saveStoredDecks(decks, false);
 
-    // Save study log entry for historical stats in IndexedDB
+    // Update cached study logs in memory immediately and debounce IndexedDB persistence
     try {
-      const logs = (await idbStorage.getItem<Array<{
-        cardId: string;
-        deckId: string;
-        rating: ReviewRating;
-        userAnswer?: string;
-        isCorrect: boolean;
-        timeSpentSeconds?: number;
-        mode?: StudyMode;
-        timestamp: string;
-      }>>(STORAGE_KEY_LOGS)) || [];
-
+      const logs = this.cachedLogs ?? (await this.getReviewLogs());
       logs.push({
         cardId,
         deckId,
@@ -361,7 +418,16 @@ class IndexedDbDeckService implements IDeckService {
         mode,
         timestamp: now.toISOString()
       });
-      await idbStorage.setItem(STORAGE_KEY_LOGS, logs.slice(-10000));
+      const trimmedLogs = logs.length > 10000 ? logs.slice(-10000) : logs;
+      this.cachedLogs = trimmedLogs;
+      this.ensureUnloadFlush();
+      if (this.logsWriteTimer) clearTimeout(this.logsWriteTimer);
+      this.logsWriteTimer = setTimeout(() => {
+        this.logsWriteTimer = null;
+        if (this.cachedLogs) {
+          idbStorage.setItem(STORAGE_KEY_LOGS, this.cachedLogs).catch(() => {});
+        }
+      }, 450);
     } catch {
       // ignore log store failures
     }
@@ -370,16 +436,23 @@ class IndexedDbDeckService implements IDeckService {
   }
 
   public async getReviewLogs(): Promise<StudyLogEntry[]> {
+    if (this.cachedLogs !== null) {
+      return this.cachedLogs;
+    }
     try {
-      return (await idbStorage.getItem<StudyLogEntry[]>(STORAGE_KEY_LOGS)) || [];
+      const logs = (await idbStorage.getItem<StudyLogEntry[]>(STORAGE_KEY_LOGS)) || [];
+      this.cachedLogs = logs;
+      return logs;
     } catch {
       return [];
     }
   }
 
   public async saveReviewLogs(logs: StudyLogEntry[]): Promise<void> {
+    const trimmed = logs.slice(-10000);
+    this.cachedLogs = trimmed;
     try {
-      await idbStorage.setItem(STORAGE_KEY_LOGS, logs.slice(-10000));
+      await idbStorage.setItem(STORAGE_KEY_LOGS, trimmed);
     } catch (e) {
       console.error('Failed to save review logs:', e);
     }

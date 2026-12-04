@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import React, { useState, useMemo } from 'react';
 import { 
   BookOpen, 
   Sparkles, 
@@ -28,6 +27,7 @@ import {
 
 import { useNutriStore } from '@/lib/store/useNutriStore';
 import { Deck, StudyMode, DeckCategory, DECK_CATEGORIES, CATEGORY_CONFIG } from '@/types';
+import { NMAT_SUBJECT_LIST, NMAT_SUBJECT_CONFIGS, isNmatDeck } from '@/types/nmat';
 
 interface DeckCardProps {
   deck: Deck;
@@ -36,7 +36,7 @@ interface DeckCardProps {
   onEdit: (deck: Deck) => void;
   onDelete: (deckId: string) => void;
   onExport: (deckId: string) => void;
-  onUpdateCategory?: (deckId: string, category: DeckCategory) => void;
+  onUpdateCategory?: (deckId: string, category: DeckCategory | string) => void;
 }
 
 const CategoryIcon: React.FC<{ iconName: string; className?: string }> = ({ iconName, className }) => {
@@ -61,7 +61,7 @@ const getModeLabel = (mode: StudyMode) => {
   }
 };
 
-export const DeckCard: React.FC<DeckCardProps> = ({
+export const DeckCard: React.FC<DeckCardProps> = React.memo(({
   deck,
   isDeleting = false,
   onStudy,
@@ -74,8 +74,12 @@ export const DeckCard: React.FC<DeckCardProps> = ({
   const [showModeSelector, setShowModeSelector] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(false);
 
-  const { deckCheckpoints, getDeckCheckpoint, clearDeckCheckpoint } = useNutriStore();
-  const rawCheckpoint = deckCheckpoints[deck.id] || getDeckCheckpoint(deck.id);
+  const deckCheckpoints = useNutriStore((s) => s.deckCheckpoints);
+  const clearDeckCheckpoint = useNutriStore((s) => s.clearDeckCheckpoint);
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const isNmat = isNmatDeck(deck) || currentTrack === 'NMAT';
+
+  const rawCheckpoint = deckCheckpoints[deck.id] || null;
   const isFinished = Boolean(
     rawCheckpoint &&
     (rawCheckpoint.isCompleted || (rawCheckpoint.cardsQueue && rawCheckpoint.cardsQueue.length > 0 && rawCheckpoint.currentIndex >= rawCheckpoint.cardsQueue.length))
@@ -95,24 +99,50 @@ export const DeckCard: React.FC<DeckCardProps> = ({
   const totalCards = cards.length;
   const dueToday = deck.stats?.dueToday ?? totalCards;
 
-  // Track comprehensive learning progress
-  const practicedCards = cards.filter(c => Boolean(c.lastReviewedAt || (c.sm2?.repetitions || 0) > 0)).length;
-  const unseenCards = Math.max(0, totalCards - practicedCards);
-  const learningCards = cards.filter(c => (c.sm2?.repetitions || 0) > 0 && (c.sm2?.interval || 0) < 4).length;
-  const developingCards = cards.filter(c => (c.sm2?.interval || 0) >= 4 && (c.sm2?.interval || 0) < 21).length;
-  const inProgressCards = learningCards + developingCards;
-  const masteredCards = deck.stats?.masteredCards ?? cards.filter(c => (c.sm2?.interval || 0) >= 21 || (c.sm2?.repetitions || 0) >= 4).length;
+  // Single-pass memoized card stage metrics
+  const {
+    practicedCards,
+    unseenCards,
+    learningCards,
+    developingCards,
+    inProgressCards,
+    masteredCards,
+    practicedPercentage,
+    masteryPercentage,
+    inProgressPercentage
+  } = useMemo(() => {
+    let practiced = 0;
+    let learning = 0;
+    let developing = 0;
+    let mastered = 0;
 
-  const practicedPercentage = totalCards > 0 ? Math.round((practicedCards / totalCards) * 100) : 0;
-  const masteryPercentage = totalCards > 0 ? Math.round((masteredCards / totalCards) * 100) : 0;
-  const inProgressPercentage = totalCards > 0 ? Math.round((inProgressCards / totalCards) * 100) : 0;
+    for (const c of cards) {
+      const reps = c.sm2?.repetitions || 0;
+      const interval = c.sm2?.interval || 0;
+      if (c.lastReviewedAt || reps > 0) practiced++;
+      if (reps > 0 && interval < 4) learning++;
+      if (interval >= 4 && interval < 21) developing++;
+      if (interval >= 21 || reps >= 4) mastered++;
+    }
+
+    const finalMastered = deck.stats?.masteredCards ?? mastered;
+    const inProgress = learning + developing;
+    return {
+      practicedCards: practiced,
+      unseenCards: Math.max(0, totalCards - practiced),
+      learningCards: learning,
+      developingCards: developing,
+      inProgressCards: inProgress,
+      masteredCards: finalMastered,
+      practicedPercentage: totalCards > 0 ? Math.round((practiced / totalCards) * 100) : 0,
+      masteryPercentage: totalCards > 0 ? Math.round((finalMastered / totalCards) * 100) : 0,
+      inProgressPercentage: totalCards > 0 ? Math.round((inProgress / totalCards) * 100) : 0,
+    };
+  }, [cards, totalCards, deck.stats?.masteredCards]);
 
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 15 }}
-      animate={{ opacity: 1, y: 0 }}
-      className={`rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 shadow-xs hover:shadow-sm hover:border-[var(--border-color-strong)] transition-all flex flex-col justify-between group relative ${
+    <div
+      className={`rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 shadow-xs hover:shadow-sm hover:border-[var(--border-color-strong)] transition-colors flex flex-col justify-between group relative ${
         isDeleting ? 'opacity-40 pointer-events-none scale-[0.98]' : ''
       }`}
     >
@@ -190,8 +220,10 @@ export const DeckCard: React.FC<DeckCardProps> = ({
                       <FolderInput className="w-3 h-3 text-[var(--primary)]" />
                       <span>Move to Category</span>
                     </div>
-                    {DECK_CATEGORIES.map((cat) => {
-                      const config = CATEGORY_CONFIG[cat];
+                    {(isNmat ? NMAT_SUBJECT_LIST : DECK_CATEGORIES).map((cat) => {
+                      const emoji = isNmat
+                        ? NMAT_SUBJECT_CONFIGS[cat as keyof typeof NMAT_SUBJECT_CONFIGS]?.emoji
+                        : CATEGORY_CONFIG[cat as DeckCategory]?.emoji;
                       const isCurrent = deck.category === cat;
                       return (
                         <button
@@ -210,7 +242,7 @@ export const DeckCard: React.FC<DeckCardProps> = ({
                           }`}
                         >
                           <div className="flex items-center gap-1.5 truncate">
-                            <span>{config?.emoji || '📚'}</span>
+                            <span>{emoji || '📚'}</span>
                             <span className="truncate">{cat}</span>
                           </div>
                           {isCurrent && <Check className="w-3.5 h-3.5 flex-shrink-0 text-[var(--primary)]" />}
@@ -366,10 +398,8 @@ export const DeckCard: React.FC<DeckCardProps> = ({
       {/* Resume Mid-Way or Start Fresh Choice Modal */}
       {showResumeModal && checkpoint && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] p-6 border border-[var(--border-color)] shadow-2xl space-y-4"
+          <div
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] p-6 border border-[var(--border-color)] shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
@@ -469,17 +499,15 @@ export const DeckCard: React.FC<DeckCardProps> = ({
                 Cancel
               </button>
             </div>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Study Mode Selector Modal */}
       {showModeSelector && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] p-6 border border-[var(--border-color)] shadow-xl space-y-4"
+          <div
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] p-6 border border-[var(--border-color)] shadow-xl space-y-4 animate-in zoom-in-95 duration-150"
           >
             <div className="text-center space-y-1">
               <span className="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
@@ -631,9 +659,11 @@ export const DeckCard: React.FC<DeckCardProps> = ({
             >
               Cancel
             </button>
-          </motion.div>
+          </div>
         </div>
       )}
-    </motion.div>
+    </div>
   );
-};
+});
+
+DeckCard.displayName = 'DeckCard';

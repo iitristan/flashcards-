@@ -97,6 +97,7 @@ export interface Flashcard {
   options?: string[]; // 4 options for Multiple Choice mode (including the correct answer)
   tags: string[]; // e.g. ["CKD", "Renal", "MNT"]
   ndleSubject?: import('./ndle').NDLESubject; // Canonical PRC NDLE Subject
+  nmatSubject?: import('./nmat').NMATSubject; // Canonical NMAT Subject
   practiceAreaId?: string; // Explicit assignment to a practice area
   unassigned?: boolean; // True if card is unassigned from practice areas
   difficulty?: 'easy' | 'medium' | 'hard';
@@ -175,10 +176,12 @@ export interface CardGroupFilterItem {
 }
 
 export interface CardGroupFilterConfig {
-  id: string; // e.g. 'nbcd', 'cphn', 'ffss', 'maternal', 'general'
+  id: string; // e.g. 'nbcd', 'cphn', 'ffss', 'maternal', 'general', or NMAT subject codes
   name: string;
   ndleSubject?: import('./ndle').NDLESubject;
-  category?: DeckCategory;
+  nmatSubject?: import('./nmat').NMATSubject;
+  category?: DeckCategory | import('./nmat').NMATSubject;
+  track?: ExamTrack;
   color: string;
   icon: string;
   description: string;
@@ -187,6 +190,145 @@ export interface CardGroupFilterConfig {
   filters: CardGroupFilterItem[];
   searchQuery?: string;
 }
+
+export const NMAT_DEFAULT_CARD_GROUP_FILTERS: Record<string, CardGroupFilterConfig> = {
+  verb: {
+    id: 'verb',
+    name: 'Verbal',
+    nmatSubject: 'Verbal',
+    category: 'Verbal',
+    track: 'NMAT',
+    color: '#8b5cf6',
+    icon: 'BookOpen',
+    description: 'Reading Comprehension, Analogies & Critical Reasoning',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'verb-analogy', label: 'Analogies', tag: 'analogy', enabled: true },
+      { id: 'verb-reading', label: 'Reading Comprehension', tag: 'reading', enabled: true },
+      { id: 'verb-vocab', label: 'Vocabulary & Context', tag: 'vocabulary', enabled: true },
+    ]
+  },
+  induc: {
+    id: 'induc',
+    name: 'Inductive Reasoning',
+    nmatSubject: 'Inductive Reasoning',
+    category: 'Inductive Reasoning',
+    track: 'NMAT',
+    color: '#0d9488',
+    icon: 'Brain',
+    description: 'Figure Series, Number Series & Letter Sequences',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'induc-figure', label: 'Figure Series', tag: 'figure', enabled: true },
+      { id: 'induc-number', label: 'Number Series', tag: 'number', enabled: true },
+      { id: 'induc-letter', label: 'Letter Sequences', tag: 'letter', enabled: true },
+    ]
+  },
+  quant: {
+    id: 'quant',
+    name: 'Quantitative',
+    nmatSubject: 'Quantitative',
+    category: 'Quantitative',
+    track: 'NMAT',
+    color: '#0b63c5',
+    icon: 'Calculator',
+    description: 'Fundamental Operations, Algebra, Geometry & Data Interpretation',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'quant-algebra', label: 'Algebra & Equations', tag: 'algebra', enabled: true },
+      { id: 'quant-word', label: 'Word Problems & Ratios', tag: 'ratio', enabled: true },
+      { id: 'quant-data', label: 'Data Interpretation', tag: 'data', enabled: true },
+    ]
+  },
+  perc: {
+    id: 'perc',
+    name: 'Perceptual Acuity',
+    nmatSubject: 'Perceptual Acuity',
+    category: 'Perceptual Acuity',
+    track: 'NMAT',
+    color: '#e11d48',
+    icon: 'Eye',
+    description: 'Hidden Figures, Mirror Images & Identical Figures',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'perc-hidden', label: 'Hidden Figures', tag: 'hidden', enabled: true },
+      { id: 'perc-mirror', label: 'Mirror Images', tag: 'mirror', enabled: true },
+      { id: 'perc-identical', label: 'Identical Information', tag: 'identical', enabled: true },
+    ]
+  },
+  bio: {
+    id: 'bio',
+    name: 'Biology',
+    nmatSubject: 'Biology',
+    category: 'Biology',
+    track: 'NMAT',
+    color: '#10b981',
+    icon: 'Dna',
+    description: 'Cell Biology, Genetics, Physiology & Ecology',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'bio-cell', label: 'Cell & Molecular Biology', tag: 'cell', enabled: true },
+      { id: 'bio-genetics', label: 'Genetics & Evolution', tag: 'genetics', enabled: true },
+      { id: 'bio-physio', label: 'Human Physiology', tag: 'physiology', enabled: true },
+    ]
+  },
+  phys: {
+    id: 'phys',
+    name: 'Physics',
+    nmatSubject: 'Physics',
+    category: 'Physics',
+    track: 'NMAT',
+    color: '#f59e0b',
+    icon: 'Zap',
+    description: 'Mechanics, Thermodynamics, Optics & Electromagnetism',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'phys-mech', label: 'Mechanics & Kinematics', tag: 'mechanics', enabled: true },
+      { id: 'phys-thermo', label: 'Thermodynamics & Fluids', tag: 'thermodynamics', enabled: true },
+      { id: 'phys-em', label: 'Optics & Electromagnetism', tag: 'optics', enabled: true },
+    ]
+  },
+  socsci: {
+    id: 'socsci',
+    name: 'Social Science',
+    nmatSubject: 'Social Science',
+    category: 'Social Science',
+    track: 'NMAT',
+    color: '#6366f1',
+    icon: 'Users',
+    description: 'Psychology, Sociology, Anthropology & Behavioral Health',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'soc-psych', label: 'Psychology & Development', tag: 'psychology', enabled: true },
+      { id: 'soc-socio', label: 'Sociology & Culture', tag: 'sociology', enabled: true },
+      { id: 'soc-anthro', label: 'Anthropology', tag: 'anthropology', enabled: true },
+    ]
+  },
+  chem: {
+    id: 'chem',
+    name: 'Chemistry',
+    nmatSubject: 'Chemistry',
+    category: 'Chemistry',
+    track: 'NMAT',
+    color: '#ec4899',
+    icon: 'FlaskConical',
+    description: 'General Chemistry, Stoichiometry, Organic Chemistry & Biochemistry',
+    activeSort: 'default',
+    stageFilter: 'all',
+    filters: [
+      { id: 'chem-gen', label: 'General & Stoichiometry', tag: 'stoichiometry', enabled: true },
+      { id: 'chem-org', label: 'Organic Chemistry', tag: 'organic', enabled: true },
+      { id: 'chem-eq', label: 'Acids, Bases & Equilibrium', tag: 'equilibrium', enabled: true },
+    ]
+  },
+};
 
 export const DEFAULT_CARD_GROUP_FILTERS: Record<string, CardGroupFilterConfig> = {
   nbcd: {
@@ -381,7 +523,7 @@ export interface StudySessionState {
   id?: string;
   deckId: string;
   deckTitle: string;
-  practiceArea?: import('./ndle').NDLESubject; // Canonical PRC NDLE Practice Area
+  practiceArea?: import('./ndle').NDLESubject | import('./nmat').NMATSubject; // Canonical NDLE or NMAT Practice Area
   activeSort?: CardSortOption;
   activeFilter?: CardFilterOption;
   searchFilter?: string;

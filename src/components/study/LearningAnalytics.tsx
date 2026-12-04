@@ -18,31 +18,48 @@ import {
   Tag
 } from 'lucide-react';
 import { useNutriStore } from '@/lib/store/useNutriStore';
-import { resolveCardSubject } from '@/lib/services/boardReadinessService';
-import { Flashcard } from '@/types';
+import { resolveCardSubject, resolveNmatCardSubject } from '@/lib/services/boardReadinessService';
+import { deckService } from '@/lib/services/deckService';
+import { isNmatDeck } from '@/types/nmat';
+import { Flashcard, StudyLogEntry } from '@/types';
 
 export const LearningAnalytics: React.FC = () => {
-  const { analytics, loadAnalytics, preferences, decks, cardGroupFilters } = useNutriStore();
+  const { analytics, loadAnalytics, preferences, decks, currentTrack, cardGroupFilters, nmatGroupFilters } = useNutriStore();
   const [selectedFilterGroup, setSelectedFilterGroup] = useState<string>('all');
+  const [reviewLogs, setReviewLogs] = useState<StudyLogEntry[]>([]);
 
   useEffect(() => {
     loadAnalytics();
+    deckService.getReviewLogs().then(setReviewLogs).catch(() => {});
   }, [loadAnalytics]);
 
-  const groupKeys = useMemo(() => Object.keys(cardGroupFilters), [cardGroupFilters]);
-  const groupConfig = selectedFilterGroup !== 'all' ? cardGroupFilters[selectedFilterGroup] : null;
+  useEffect(() => {
+    setSelectedFilterGroup('all');
+  }, [currentTrack]);
 
-  // Filter cards strictly according to the selected card group and its active filters
+  const isNmat = currentTrack === 'NMAT';
+  const activeGroupFilters = isNmat ? nmatGroupFilters : cardGroupFilters;
+  const trackDecks = useMemo(
+    () => decks.filter((d) => isNmat ? isNmatDeck(d) : !isNmatDeck(d)),
+    [decks, isNmat]
+  );
+
+  const groupKeys = useMemo(() => Object.keys(activeGroupFilters), [activeGroupFilters]);
+  const groupConfig = selectedFilterGroup !== 'all' ? activeGroupFilters[selectedFilterGroup] : null;
+
+  // Filter cards strictly according to the active exam track and selected card group
   const currentCards = useMemo(() => {
     if (!groupConfig) {
-      return decks.flatMap(d => d.cards || []);
+      return trackDecks.flatMap(d => d.cards || []);
     }
 
     let list: Flashcard[] = [];
-    for (const d of decks) {
+    for (const d of trackDecks) {
       for (const c of d.cards || []) {
         let isMatch = false;
-        if (groupConfig.ndleSubject && resolveCardSubject(c, d.category) === groupConfig.ndleSubject) {
+        if (groupConfig.nmatSubject && resolveNmatCardSubject(c, d.category) === groupConfig.nmatSubject) {
+          isMatch = true;
+        } else if (groupConfig.ndleSubject && resolveCardSubject(c, d.category) === groupConfig.ndleSubject) {
           isMatch = true;
         } else if (groupConfig.category && (d.category === groupConfig.category || (c.tags || []).some(t => t.toLowerCase() === groupConfig.category?.toLowerCase()))) {
           isMatch = true;
@@ -92,13 +109,10 @@ export const LearningAnalytics: React.FC = () => {
     }
 
     return list;
-  }, [decks, groupConfig]);
+  }, [trackDecks, groupConfig]);
 
-  // Compute retention funnel for currentCards
+  // Compute retention funnel for currentCards (always scoped to active track)
   const retentionFunnel = useMemo(() => {
-    if (!groupConfig && analytics?.retentionFunnel) {
-      return analytics.retentionFunnel;
-    }
     const f = { box1New: 0, box2Learning: 0, box3Developing: 0, box4Proficient: 0, box5Mastered: 0 };
     currentCards.forEach(c => {
       const rep = c.sm2?.repetitions || 0;
@@ -120,17 +134,64 @@ export const LearningAnalytics: React.FC = () => {
 
   const totalCardsInDecks = currentCards.length;
 
+  // Scope review logs strictly to the active exam track (NMAT vs NDLE)
+  const trackCardAndDeckIds = useMemo(() => {
+    const deckIds = new Set<string>();
+    const cardIds = new Set<string>();
+    for (const d of trackDecks) {
+      deckIds.add(d.id);
+      for (const c of d.cards || []) {
+        cardIds.add(c.id);
+      }
+    }
+    return { deckIds, cardIds };
+  }, [trackDecks]);
+
+  const trackScopedLogs = useMemo(() => {
+    return reviewLogs.filter(
+      (l) => trackCardAndDeckIds.cardIds.has(l.cardId) || trackCardAndDeckIds.deckIds.has(l.deckId)
+    );
+  }, [reviewLogs, trackCardAndDeckIds]);
+
+  const weeklyLogs = useMemo(() => {
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const now = new Date();
+    const goal = preferences.dailyGoal || 15;
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(now.getDate() - i);
+      const dateStr = d.toISOString().split('T')[0];
+      const dayLabel = i === 0 ? 'Today' : dayNames[d.getDay()];
+      const count = trackScopedLogs.filter((l) => (l.timestamp || l.createdAt || '').startsWith(dateStr)).length;
+      days.push({ dayLabel, date: dateStr, count, goal });
+    }
+    return days;
+  }, [trackScopedLogs, preferences.dailyGoal]);
+
+  const totalTimeMinutes = useMemo(() => {
+    if (trackScopedLogs.length === 0) return 0;
+    const totalSecs = trackScopedLogs.reduce((acc, l) => acc + (l.timeSpentSeconds || 5), 0);
+    return Math.max(1, Math.round(totalSecs / 60));
+  }, [trackScopedLogs]);
+
   const displayAccuracy = useMemo(() => {
     if (!groupConfig) {
-      return analytics?.overallAccuracyPercent || 95;
+      if (trackScopedLogs.length > 0) {
+        const correct = trackScopedLogs.filter((l) => l.isCorrect).length;
+        return Math.round((correct / trackScopedLogs.length) * 100);
+      }
+      const reviewedCards = totalCardsInDecks - retentionFunnel.box1New;
+      if (reviewedCards <= 0) return 0;
+      const proficientCount = retentionFunnel.box4Proficient + retentionFunnel.box5Mastered;
+      return Math.min(100, Math.round((proficientCount / reviewedCards) * 100));
     }
     const reviewedCards = totalCardsInDecks - retentionFunnel.box1New;
-    if (reviewedCards <= 0) return 100;
+    if (reviewedCards <= 0) return 0;
     const proficientCount = retentionFunnel.box4Proficient + retentionFunnel.box5Mastered;
     return Math.min(100, Math.max(20, Math.round((proficientCount / reviewedCards) * 100)));
-  }, [groupConfig, analytics, totalCardsInDecks, retentionFunnel]);
+  }, [groupConfig, trackScopedLogs, totalCardsInDecks, retentionFunnel]);
 
-  const weeklyLogs = Array.isArray(analytics?.weeklyLogs) ? analytics.weeklyLogs : [];
   const maxCount = Math.max(
     preferences.dailyGoal || 15,
     ...(weeklyLogs.length > 0 ? weeklyLogs.map(l => l.count) : [15])
@@ -147,12 +208,12 @@ export const LearningAnalytics: React.FC = () => {
               Analytics Filter Focus
             </h3>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--primary-light)] text-[var(--primary)]">
-              {groupConfig ? groupConfig.name : 'All Practice Areas'}
+              {groupConfig ? groupConfig.name : (isNmat ? 'All NMAT Subtests' : 'All Practice Areas')}
             </span>
           </div>
 
           <span className="text-[11px] text-[var(--text-muted)] font-medium">
-            Retention and statistics reflect the cards and filters of the selected practice area.
+            Retention and statistics reflect the cards and filters of the selected {isNmat ? 'NMAT subtest' : 'practice area'}.
           </span>
         </div>
 
@@ -167,11 +228,11 @@ export const LearningAnalytics: React.FC = () => {
                 : 'bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-color)]'
             }`}
           >
-            All Practice Areas ({decks.reduce((sum, d) => sum + (d?.cards?.length || 0), 0)} cards)
+            {isNmat ? 'All NMAT Subtests' : 'All Practice Areas'} ({trackDecks.reduce((sum, d) => sum + (d?.cards?.length || 0), 0)} cards)
           </button>
 
           {groupKeys.map((key) => {
-            const grp = cardGroupFilters[key];
+            const grp = activeGroupFilters[key];
             if (!grp) return null;
             const isSelected = selectedFilterGroup === key;
             return (
@@ -261,7 +322,7 @@ export const LearningAnalytics: React.FC = () => {
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="text-2xl sm:text-3xl font-black text-[var(--text-main)]">
-              {analytics?.totalTimeMinutes || 12}
+              {totalTimeMinutes}
             </span>
             <span className="text-xs font-extrabold text-blue-600">Minutes</span>
           </div>
@@ -325,7 +386,7 @@ export const LearningAnalytics: React.FC = () => {
 
           {/* 7 Columns */}
           <div className="grid grid-cols-7 gap-2 sm:gap-4 items-end h-44 border-b border-[var(--border-subtle)] pb-2">
-            {(analytics?.weeklyLogs || []).map((day, idx) => {
+            {(weeklyLogs || []).map((day, idx) => {
               const heightPercent = maxCount > 0 ? (day.count / maxCount) * 100 : 0;
               const isGoalMet = day.count >= day.goal;
 
@@ -473,7 +534,7 @@ export const LearningAnalytics: React.FC = () => {
                 <span>Multiple Choice</span>
               </div>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Board exam simulator with AI feedback
+                {isNmat ? 'NMAT exam simulator with AI feedback' : 'Board exam simulator with AI feedback'}
               </p>
             </div>
 

@@ -7,8 +7,8 @@ export type NMATSubject =
   | 'Perceptual Acuity'
   | 'Biology'
   | 'Physics'
-  | 'Chemistry'
-  | 'Social Science';
+  | 'Social Science'
+  | 'Chemistry';
 
 export type NMATSubjectCode =
   | 'VERB'
@@ -17,35 +17,23 @@ export type NMATSubjectCode =
   | 'PERC'
   | 'BIO'
   | 'PHYS'
-  | 'CHEM'
-  | 'SOCSCI';
+  | 'SOCSCI'
+  | 'CHEM';
 
 export interface NMATSubjectConfig {
   name: NMATSubject;
   part: NMATPart;
   code: NMATSubjectCode;
-  testLabel: string; // e.g. "TEST C. QUANTITATIVE"
+  testLabel: string;
   shortTitle: string;
   description: string;
   color: string;
   badgeBg: string;
-  icon: string; // Lucide icon name
+  icon: string;
   emoji: string;
 }
 
 export const NMAT_SUBJECT_CONFIGS: Record<NMATSubject, NMATSubjectConfig> = {
-  'Quantitative': {
-    name: 'Quantitative',
-    part: 'Part 1: General Aptitude',
-    code: 'QUANT',
-    testLabel: 'TEST C. QUANTITATIVE',
-    shortTitle: 'Quantitative',
-    description: 'Fundamental mathematical operations, algebraic equations, geometry, and data interpretation.',
-    color: '#0b63c5', // Royal Blue (like CEM Mettl)
-    badgeBg: 'rgba(11, 99, 197, 0.1)',
-    icon: 'Calculator',
-    emoji: '🔢',
-  },
   'Verbal': {
     name: 'Verbal',
     part: 'Part 1: General Aptitude',
@@ -69,6 +57,18 @@ export const NMAT_SUBJECT_CONFIGS: Record<NMATSubject, NMATSubjectConfig> = {
     badgeBg: 'rgba(13, 148, 136, 0.1)',
     icon: 'Brain',
     emoji: '🧩',
+  },
+  'Quantitative': {
+    name: 'Quantitative',
+    part: 'Part 1: General Aptitude',
+    code: 'QUANT',
+    testLabel: 'TEST C. QUANTITATIVE',
+    shortTitle: 'Quantitative',
+    description: 'Fundamental mathematical operations, algebraic equations, geometry, and data interpretation.',
+    color: '#0b63c5',
+    badgeBg: 'rgba(11, 99, 197, 0.1)',
+    icon: 'Calculator',
+    emoji: '🔢',
   },
   'Perceptual Acuity': {
     name: 'Perceptual Acuity',
@@ -106,18 +106,6 @@ export const NMAT_SUBJECT_CONFIGS: Record<NMATSubject, NMATSubjectConfig> = {
     icon: 'Zap',
     emoji: '⚡',
   },
-  'Chemistry': {
-    name: 'Chemistry',
-    part: 'Part 2: Special Areas',
-    code: 'CHEM',
-    testLabel: 'TEST G. CHEMISTRY',
-    shortTitle: 'Chemistry',
-    description: 'General chemistry, stoichiometry, thermodynamics, organic chemistry mechanisms, and biochemistry.',
-    color: '#ec4899',
-    badgeBg: 'rgba(236, 72, 153, 0.1)',
-    icon: 'FlaskConical',
-    emoji: '🧪',
-  },
   'Social Science': {
     name: 'Social Science',
     part: 'Part 2: Special Areas',
@@ -130,16 +118,116 @@ export const NMAT_SUBJECT_CONFIGS: Record<NMATSubject, NMATSubjectConfig> = {
     icon: 'Users',
     emoji: '👥',
   },
+  'Chemistry': {
+    name: 'Chemistry',
+    part: 'Part 2: Special Areas',
+    code: 'CHEM',
+    testLabel: 'TEST G. CHEMISTRY',
+    shortTitle: 'Chemistry',
+    description: 'General chemistry, stoichiometry, thermodynamics, organic chemistry mechanisms, and biochemistry.',
+    color: '#ec4899',
+    badgeBg: 'rgba(236, 72, 153, 0.1)',
+    icon: 'FlaskConical',
+    emoji: '🧪',
+  },
 };
 
 export const NMAT_SUBJECT_LIST: NMATSubject[] = [
-  'Quantitative',
   'Verbal',
   'Inductive Reasoning',
+  'Quantitative',
   'Perceptual Acuity',
   'Biology',
   'Physics',
-  'Chemistry',
   'Social Science',
+  'Chemistry',
 ];
 
+export const NMAT_TARGET_PERCENTILE = 90;
+export const NMAT_VOLUME_TARGET = 30;
+
+export interface NMATSubjectPerformance {
+  subject: NMATSubject;
+  part: NMATPart;
+  code: NMATSubjectCode;
+  totalAttempts: number;
+  correctAttempts: number;
+  accuracy: number;
+  estimatedPercentile: number;
+  confidenceIndex: number;
+  volumeFactor: number;
+  consistencyFactor: number;
+  recencyFactor: number;
+  currentStreak: number;
+  flipCount: number;
+  lastAttemptDate: string | null;
+  statusBadge: {
+    label: string;
+    emoji: string;
+    variant: 'success' | 'warning' | 'danger' | 'neutral';
+  };
+}
+
+export interface NMATReadinessReport {
+  estimatedPercentile: number;
+  targetPercentile: number;
+  part1AptitudeAccuracy: number;
+  part2ScienceAccuracy: number;
+  overallAccuracy: number;
+  totalAttempts: number;
+  totalCorrect: number;
+  totalCardsTracked: number;
+  overallConfidenceIndex: number;
+  status: 'ready' | 'approaching' | 'needs_reinforcement' | 'gathering_data';
+  statusLabel: string;
+  statusEmoji: string;
+  statusDescription: string;
+  weakestSubjects: NMATSubject[];
+  subjectBreakdown: Record<NMATSubject, NMATSubjectPerformance>;
+  generatedAt: string;
+}
+
+export function isNmatDeck(deck?: { track?: string; tags?: string[] } | null): boolean {
+  if (!deck) return false;
+  return deck.track === 'NMAT' || (Array.isArray(deck.tags) && deck.tags.includes('track:nmat'));
+}
+
+export function isNmatSubjectName(value?: string | null): value is NMATSubject {
+  if (!value) return false;
+  return Object.prototype.hasOwnProperty.call(NMAT_SUBJECT_CONFIGS, value);
+}
+
+export function inferNmatSubjectFromText(
+  text: string,
+  fallback: NMATSubject = 'Verbal'
+): NMATSubject {
+  const lower = (text || '').toLowerCase();
+  if (!lower) return fallback;
+
+  if (/\b(inductive|figure series|number series|letter series|pattern)\b/i.test(lower)) {
+    return 'Inductive Reasoning';
+  }
+  if (/\b(perceptual|hidden figure|mirror image|identical|spatial)\b/i.test(lower)) {
+    return 'Perceptual Acuity';
+  }
+  if (/\b(quant|algebra|geometry|equation|probability|calculus|trigonometry|math|arithmetic|ratio)\b/i.test(lower)) {
+    return 'Quantitative';
+  }
+  if (/\b(verbal|analogy|analogies|comprehension|vocabulary|reading|synonym|antonym|grammar)\b/i.test(lower)) {
+    return 'Verbal';
+  }
+  if (/\b(biology|cell|dna|rna|genetics|mitosis|meiosis|anatomy|physiology|ecology|botany|histology|enzyme)\b/i.test(lower)) {
+    return 'Biology';
+  }
+  if (/\b(physics|kinematics|mechanics|force|velocity|thermodynamics|optics|circuit|magnetic|waves|nuclear)\b/i.test(lower)) {
+    return 'Physics';
+  }
+  if (/\b(social science|psychology|sociology|anthropology|freud|piaget|erikson|behavior|cognitive)\b/i.test(lower)) {
+    return 'Social Science';
+  }
+  if (/\b(chemistry|stoichiometry|molarity|organic|alkane|acid|base|ph|titration|orbital|periodic|bond)\b/i.test(lower)) {
+    return 'Chemistry';
+  }
+
+  return fallback;
+}

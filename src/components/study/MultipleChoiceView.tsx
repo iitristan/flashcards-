@@ -121,54 +121,12 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
     setIsLoadingAi(false);
   }, [card.id]);
 
-  // Sync AI explanation from card if updated externally without resetting options/selection
+  // Sync AI explanation from card if already saved on the card (skip eager network fetch on card mount for instant clicks)
   useEffect(() => {
     if (card.aiExplanation && (card.aiExplanation.whyRight || card.aiExplanation.searchOverview)) {
       setAiExplanation(card.aiExplanation);
     }
-  }, [card.aiExplanation]);
-
-  // Pre-load already saved AI explanation from cache if available so it displays immediately
-  useEffect(() => {
-    let isCancelled = false;
-
-    if (card.aiExplanation && (card.aiExplanation.whyRight || card.aiExplanation.searchOverview)) {
-      setAiExplanation(card.aiExplanation);
-      return;
-    }
-
-    const checkExistingExplanation = async () => {
-      try {
-        const res = await fetch('/api/explain-mc', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            question: displayQuestion,
-            userAnswer: cleanOptionLabel(card.back),
-            correctAnswer: cleanOptionLabel(card.back),
-            allOptions: options.length > 0 ? options : [card.back],
-            rationale: card.rationale || '',
-            cacheOnly: true
-          })
-        });
-
-        if (!isCancelled && res.ok) {
-          const data = await res.json();
-          if (data && (data.whyRight || data.searchOverview) && !data.unavailable) {
-            setAiExplanation(data);
-          }
-        }
-      } catch {
-        // Silently ignore background check
-      }
-    };
-
-    checkExistingExplanation();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [card.id, displayQuestion, card.back, card.rationale]);
+  }, [card.id, card.aiExplanation]);
 
   const normalizeForComparison = useCallback((str: string) => {
     const cleaned = cleanOptionLabel(cleanRawHtml(str || '')).trim().toLowerCase();

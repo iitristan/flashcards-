@@ -16,20 +16,82 @@ import {
   CardGroupFilterConfig,
   CardGroupFilterItem,
   DEFAULT_CARD_GROUP_FILTERS,
+  NMAT_DEFAULT_CARD_GROUP_FILTERS,
 } from '@/types';
 import { deckService } from '@/lib/services/deckService';
 import { soundEffects } from '@/lib/soundEffects';
 import { shuffleArray, computeDeckStats } from '@/lib/services/flashcardService';
 import { syncService } from '@/lib/services/syncService';
 import { getSupabaseClient } from '@/lib/supabase/client';
-import { resolveCardSubject, getSubjectCards, getSubjectMissedCards } from '@/lib/services/boardReadinessService';
+import {
+  resolveCardSubject,
+  resolveNmatCardSubject,
+  getSubjectCards,
+  getSubjectMissedCards,
+  getNmatSubjectCards,
+  getNmatSubjectMissedCards,
+} from '@/lib/services/boardReadinessService';
 import { NDLESubject, NDLE_SUBJECT_CONFIGS } from '@/types/ndle';
+import {
+  NMATSubject,
+  NMAT_SUBJECT_CONFIGS,
+  isNmatSubjectName,
+  isNmatDeck,
+} from '@/types/nmat';
 
 const PREFS_STORAGE_KEY = 'nutrianki_prefs_v1';
 const ACTIVE_SESSION_STORAGE_KEY = 'nutrianki_active_session_v1';
 export const CARD_GROUP_FILTERS_STORAGE_KEY = 'nutriboard_card_group_filters_v1';
+export const NMAT_GROUP_FILTERS_STORAGE_KEY = 'nutriboard_nmat_group_filters_v1';
 export const EXAM_TRACK_STORAGE_KEY = 'nutriboard_exam_track_v1';
 export const RND_BANNER_STORAGE_KEY = 'nutriboard_rnd_banner_dismissed_v1';
+
+let localSessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleSessionLocalStorageSave(
+  session: StudySessionState,
+  sessionDeckId: string,
+  targetDeckId: string | undefined,
+  isPracticeArea: boolean,
+  practiceCode: string | null | undefined
+) {
+  if (typeof window === 'undefined') return;
+  if (localSessionSaveTimer) clearTimeout(localSessionSaveTimer);
+  localSessionSaveTimer = setTimeout(() => {
+    localSessionSaveTimer = null;
+    try {
+      const serialized = JSON.stringify(session);
+      localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, serialized);
+      if (sessionDeckId) localStorage.setItem(`nutrianki_deck_session_${sessionDeckId}`, serialized);
+      if (!isPracticeArea && targetDeckId && targetDeckId !== sessionDeckId) {
+        localStorage.setItem(`nutrianki_deck_session_${targetDeckId}`, serialized);
+      }
+      if (practiceCode) localStorage.setItem(`nutriboard_practice_session_${practiceCode}`, serialized);
+    } catch {}
+  }, 450);
+}
+
+function getSubjectCodeForArea(subject?: NDLESubject | NMATSubject): string | null {
+  if (!subject) return null;
+  if (isNmatSubjectName(subject)) {
+    return NMAT_SUBJECT_CONFIGS[subject]?.code || null;
+  }
+  return NDLE_SUBJECT_CONFIGS[subject as NDLESubject]?.code || null;
+}
+
+function getNmatGroupKeyFromCode(code: string): string {
+  switch (code) {
+    case 'VERB': return 'verb';
+    case 'INDUC': return 'induc';
+    case 'QUANT': return 'quant';
+    case 'PERC': return 'perc';
+    case 'BIO': return 'bio';
+    case 'PHYS': return 'phys';
+    case 'SOCSCI': return 'socsci';
+    case 'CHEM': return 'chem';
+    default: return 'verb';
+  }
+}
 
 function getInitialExamTrack(): import('@/types').ExamTrack {
   if (typeof window === 'undefined') return 'NDLE';
@@ -228,7 +290,7 @@ interface NutriStore {
     }
   ) => Promise<void>;
   startPracticeAreaSession: (
-    subject: NDLESubject,
+    subject: NDLESubject | NMATSubject,
     options?: {
       mode?: StudyMode;
       searchQuery?: string;
@@ -267,8 +329,9 @@ interface NutriStore {
   updatePreferences: (updates: Partial<UserPreferences>) => void;
   initPreferences: () => void;
 
-  // Card Group Filter Management
+  // Card Group Filter Management (strictly separated by exam track)
   cardGroupFilters: Record<string, CardGroupFilterConfig>;
+  nmatGroupFilters: Record<string, CardGroupFilterConfig>;
   updateGroupFilterConfig: (groupId: string, updates: Partial<CardGroupFilterConfig>) => void;
   updatePracticeAreaName: (groupId: string, newName: string) => void;
   deletePracticeArea: (groupId: string) => Promise<void>;
@@ -293,6 +356,7 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
   resumeAvailableSession: null,
   deckCheckpoints: {},
   cardGroupFilters: DEFAULT_CARD_GROUP_FILTERS,
+  nmatGroupFilters: NMAT_DEFAULT_CARD_GROUP_FILTERS,
 
   // Exam Track & Registration Milestone (SSR deterministic defaults to prevent hydration mismatch)
   currentTrack: 'NDLE',
@@ -328,13 +392,8 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
       const cp = deckCheckpoints[deckId];
       if (!cp.isCompleted && (!cp.cardsQueue || cp.currentIndex < cp.cardsQueue.length)) {
         return cp;
-      } else {
-        set((state) => {
-          const next = { ...state.deckCheckpoints };
-          delete next[deckId];
-          return { deckCheckpoints: next };
-        });
       }
+      return null;
     }
     if (activeSession?.deckId === deckId) {
       if (!activeSession.isCompleted && (!activeSession.cardsQueue || activeSession.currentIndex < activeSession.cardsQueue.length) && (activeSession.currentIndex > 0 || (activeSession.results || []).length > 0)) {
@@ -355,9 +414,6 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
           if (isFinished) {
             localStorage.removeItem(`nutrianki_deck_session_${deckId}`);
           } else if (parsed && (parsed.currentIndex > 0 || (parsed.results || []).length > 0)) {
-            set((state) => ({
-              deckCheckpoints: { ...state.deckCheckpoints, [deckId]: parsed }
-            }));
             return parsed;
           }
         }
@@ -370,9 +426,6 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
             if (isFinished) {
               localStorage.removeItem(`nutriboard_practice_session_${pCode}`);
             } else if (parsed && (parsed.currentIndex > 0 || (parsed.results || []).length > 0)) {
-              set((state) => ({
-                deckCheckpoints: { ...state.deckCheckpoints, [deckId]: parsed }
-              }));
               return parsed;
             }
           }
@@ -1000,12 +1053,23 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
         }
       }
 
-      // Rehydrate independent card group filters
+      // Rehydrate independent card group filters (NDLE & NMAT strictly separated)
       let groupFilters = getInitialCardGroupFilters();
       if ((!groupFilters || Object.keys(groupFilters).length === 0 || groupFilters.nbcd?.name === DEFAULT_CARD_GROUP_FILTERS.nbcd.name) && (get().preferences as any)?.cardGroupFilters) {
         groupFilters = (get().preferences as any).cardGroupFilters;
       }
-      set({ cardGroupFilters: groupFilters });
+
+      let nmatFilters = NMAT_DEFAULT_CARD_GROUP_FILTERS;
+      try {
+        const rawNmat = localStorage.getItem(NMAT_GROUP_FILTERS_STORAGE_KEY);
+        if (rawNmat) {
+          const parsedNmat = JSON.parse(rawNmat);
+          if (parsedNmat && typeof parsedNmat === 'object' && Object.keys(parsedNmat).length > 0) {
+            nmatFilters = { ...NMAT_DEFAULT_CARD_GROUP_FILTERS, ...parsedNmat };
+          }
+        }
+      } catch {}
+      set({ cardGroupFilters: groupFilters, nmatGroupFilters: nmatFilters });
 
       // Rehydrate exam track and milestone banner
       if (typeof window !== 'undefined') {
@@ -1117,6 +1181,20 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   updateGroupFilterConfig: (groupId, updates) => {
     set((state) => {
+      if (state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]) {
+        const current = state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId];
+        const updated = {
+          ...state.nmatGroupFilters,
+          [groupId]: { ...current, ...updates }
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
+
       const current = state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId];
       if (!current) return state;
       const updated = {
@@ -1139,6 +1217,20 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
     const trimmed = newName.trim();
     if (!trimmed) return;
     set((state) => {
+      if (state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]) {
+        const current = state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId];
+        const updated = {
+          ...state.nmatGroupFilters,
+          [groupId]: { ...current, name: trimmed }
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
+
       const current = state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId];
       if (!current) return state;
       const updated = {
@@ -1159,28 +1251,43 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   deletePracticeArea: async (groupId) => {
     const { decks, updateCard } = get();
-    const groupToDelete = get().cardGroupFilters[groupId];
+    const isNmatGroup = Boolean(get().nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]);
+    const groupToDelete = isNmatGroup ? get().nmatGroupFilters[groupId] : get().cardGroupFilters[groupId];
 
-    // Remove group from cardGroupFilters
-    set((state) => {
-      const nextFilters = { ...state.cardGroupFilters };
-      delete nextFilters[groupId];
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem(CARD_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(nextFilters));
-        } catch {}
-      }
-      return { cardGroupFilters: nextFilters };
-    });
+    if (isNmatGroup) {
+      set((state) => {
+        const nextFilters = { ...state.nmatGroupFilters };
+        delete nextFilters[groupId];
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(nextFilters));
+          } catch {}
+        }
+        return { nmatGroupFilters: nextFilters };
+      });
+    } else {
+      set((state) => {
+        const nextFilters = { ...state.cardGroupFilters };
+        delete nextFilters[groupId];
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(CARD_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(nextFilters));
+          } catch {}
+        }
+        return { cardGroupFilters: nextFilters };
+      });
+    }
 
-    // Safely mark associated cards as unassigned without deleting records, rationales, or progress
     for (const deck of decks) {
+      if (isNmatGroup !== isNmatDeck(deck)) continue;
       for (const card of deck.cards || []) {
         let isAssociated = false;
         if (card.practiceAreaId === groupId) {
           isAssociated = true;
         } else if (!card.practiceAreaId && !card.unassigned && groupToDelete) {
-          if (groupToDelete.ndleSubject && resolveCardSubject(card, deck.category) === groupToDelete.ndleSubject) {
+          if (groupToDelete.nmatSubject && resolveNmatCardSubject(card, deck.category) === groupToDelete.nmatSubject) {
+            isAssociated = true;
+          } else if (groupToDelete.ndleSubject && resolveCardSubject(card, deck.category) === groupToDelete.ndleSubject) {
             isAssociated = true;
           } else if (groupToDelete.category && (deck.category === groupToDelete.category || (card.tags || []).some(t => t.toLowerCase() === groupToDelete.category?.toLowerCase()))) {
             isAssociated = true;
@@ -1198,13 +1305,15 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
   },
 
   assignCardToPracticeArea: async (deckId, cardId, practiceAreaId) => {
-    const { cardGroupFilters, updateCard } = get();
-    const targetGroup = cardGroupFilters[practiceAreaId];
+    const { cardGroupFilters, nmatGroupFilters, updateCard } = get();
+    const targetGroup = nmatGroupFilters[practiceAreaId] || cardGroupFilters[practiceAreaId];
     const updates: Partial<Flashcard> = {
       practiceAreaId,
       unassigned: false
     };
-    if (targetGroup?.ndleSubject) {
+    if (targetGroup?.nmatSubject) {
+      updates.nmatSubject = targetGroup.nmatSubject;
+    } else if (targetGroup?.ndleSubject) {
       updates.ndleSubject = targetGroup.ndleSubject;
     }
     await updateCard(deckId, cardId, updates);
@@ -1220,7 +1329,10 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   addGroupFilterItem: (groupId, { label, tag }) => {
     set((state) => {
-      const current = state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId];
+      const isNmatGroup = Boolean(state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]);
+      const current = isNmatGroup
+        ? (state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId])
+        : (state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId]);
       if (!current) return state;
       const newFilter: CardGroupFilterItem = {
         id: `custom-filter-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -1228,12 +1340,21 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
         tag: tag.trim().toLowerCase(),
         enabled: true
       };
+      if (isNmatGroup) {
+        const updated = {
+          ...state.nmatGroupFilters,
+          [groupId]: { ...current, filters: [...(current.filters || []), newFilter] }
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
       const updated = {
         ...state.cardGroupFilters,
-        [groupId]: {
-          ...current,
-          filters: [...(current.filters || []), newFilter]
-        }
+        [groupId]: { ...current, filters: [...(current.filters || []), newFilter] }
       };
       if (typeof window !== 'undefined') {
         try {
@@ -1246,14 +1367,26 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   removeGroupFilterItem: (groupId, filterId) => {
     set((state) => {
-      const current = state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId];
+      const isNmatGroup = Boolean(state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]);
+      const current = isNmatGroup
+        ? (state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId])
+        : (state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId]);
       if (!current) return state;
+      if (isNmatGroup) {
+        const updated = {
+          ...state.nmatGroupFilters,
+          [groupId]: { ...current, filters: (current.filters || []).filter(f => f.id !== filterId) }
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
       const updated = {
         ...state.cardGroupFilters,
-        [groupId]: {
-          ...current,
-          filters: (current.filters || []).filter(f => f.id !== filterId)
-        }
+        [groupId]: { ...current, filters: (current.filters || []).filter(f => f.id !== filterId) }
       };
       if (typeof window !== 'undefined') {
         try {
@@ -1266,16 +1399,29 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   toggleGroupFilterItem: (groupId, filterId, enabled) => {
     set((state) => {
-      const current = state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId];
+      const isNmatGroup = Boolean(state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]);
+      const current = isNmatGroup
+        ? (state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId])
+        : (state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId]);
       if (!current) return state;
+      const nextFilters = (current.filters || []).map(f =>
+        f.id === filterId ? { ...f, enabled: enabled !== undefined ? enabled : !f.enabled } : f
+      );
+      if (isNmatGroup) {
+        const updated = {
+          ...state.nmatGroupFilters,
+          [groupId]: { ...current, filters: nextFilters }
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
       const updated = {
         ...state.cardGroupFilters,
-        [groupId]: {
-          ...current,
-          filters: (current.filters || []).map(f =>
-            f.id === filterId ? { ...f, enabled: enabled !== undefined ? enabled : !f.enabled } : f
-          )
-        }
+        [groupId]: { ...current, filters: nextFilters }
       };
       if (typeof window !== 'undefined') {
         try {
@@ -1288,7 +1434,10 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   reorderGroupFilterItems: (groupId, filterIds) => {
     set((state) => {
-      const current = state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId];
+      const isNmatGroup = Boolean(state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId]);
+      const current = isNmatGroup
+        ? (state.nmatGroupFilters[groupId] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId])
+        : (state.cardGroupFilters[groupId] || DEFAULT_CARD_GROUP_FILTERS[groupId]);
       if (!current) return state;
       const filterMap = new Map((current.filters || []).map(f => [f.id, f]));
       const reordered: CardGroupFilterItem[] = [];
@@ -1302,12 +1451,21 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
       for (const rem of filterMap.values()) {
         reordered.push(rem);
       }
+      if (isNmatGroup) {
+        const updated = {
+          ...state.nmatGroupFilters,
+          [groupId]: { ...current, filters: reordered }
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
       const updated = {
         ...state.cardGroupFilters,
-        [groupId]: {
-          ...current,
-          filters: reordered
-        }
+        [groupId]: { ...current, filters: reordered }
       };
       if (typeof window !== 'undefined') {
         try {
@@ -1320,6 +1478,16 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
   resetGroupFilterConfig: (groupId) => {
     set((state) => {
+      const nmatDef = NMAT_DEFAULT_CARD_GROUP_FILTERS[groupId];
+      if (nmatDef) {
+        const updated = { ...state.nmatGroupFilters, [groupId]: { ...nmatDef } };
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {}
+        }
+        return { nmatGroupFilters: updated };
+      }
       const def = DEFAULT_CARD_GROUP_FILTERS[groupId];
       if (!def) return state;
       const updated = {
@@ -1336,6 +1504,15 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
   },
 
   resetAllGroupFilters: () => {
+    if (get().currentTrack === 'NMAT') {
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(NMAT_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(NMAT_DEFAULT_CARD_GROUP_FILTERS));
+        } catch {}
+      }
+      set({ nmatGroupFilters: NMAT_DEFAULT_CARD_GROUP_FILTERS });
+      return;
+    }
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem(CARD_GROUP_FILTERS_STORAGE_KEY, JSON.stringify(DEFAULT_CARD_GROUP_FILTERS));
@@ -1783,13 +1960,20 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
   },
 
   startPracticeAreaSession: async (subject, options) => {
-    const { decks, activeSession, resumeAvailableSession, preferences, cardGroupFilters } = get();
-    const config = NDLE_SUBJECT_CONFIGS[subject];
-    const code = config?.code || 'NBCD';
+    const { decks, activeSession, resumeAvailableSession, preferences, cardGroupFilters, nmatGroupFilters } = get();
+    const isNmatSubj = isNmatSubjectName(subject);
+    const config = isNmatSubj
+      ? NMAT_SUBJECT_CONFIGS[subject]
+      : NDLE_SUBJECT_CONFIGS[subject as NDLESubject];
+    const code = config?.code || (isNmatSubj ? 'VERB' : 'NBCD');
     const practiceDeckId = `practice-area-${code}`;
     const practiceStorageKey = `nutriboard_practice_session_${code}`;
-    const groupKey = code === 'NBCD' ? 'nbcd' : code === 'CPHN' ? 'cphn' : 'ffss';
-    const groupConfig = cardGroupFilters[groupKey] || DEFAULT_CARD_GROUP_FILTERS[groupKey];
+    const groupKey = isNmatSubj
+      ? getNmatGroupKeyFromCode(code)
+      : (code === 'NBCD' ? 'nbcd' : code === 'CPHN' ? 'cphn' : 'ffss');
+    const groupConfig = isNmatSubj
+      ? (nmatGroupFilters[groupKey] || NMAT_DEFAULT_CARD_GROUP_FILTERS[groupKey])
+      : (cardGroupFilters[groupKey] || DEFAULT_CARD_GROUP_FILTERS[groupKey]);
 
     const mode = options?.mode || 'multiple-choice';
     const sort = options?.sort || groupConfig?.activeSort || 'default';
@@ -1850,8 +2034,10 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
       return;
     }
 
-    // Gather cards strictly belonging to this practice area
-    let subjectCards: Flashcard[] = getSubjectCards(subject, decks);
+    // Gather cards strictly belonging to this practice area (strictly isolated by track)
+    let subjectCards: Flashcard[] = isNmatSubj
+      ? getNmatSubjectCards(subject, decks)
+      : getSubjectCards(subject as NDLESubject, decks);
 
     if (subjectCards.length === 0) {
       throw new Error(`No practice questions found for ${subject}.`);
@@ -1864,13 +2050,9 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
         logs = await deckService.getReviewLogs();
       } catch {}
 
-      const wrongCards = getSubjectMissedCards(
-        subject,
-        decks,
-        logs,
-        existingSession?.results,
-        activeSession?.results
-      );
+      const wrongCards = isNmatSubj
+        ? getNmatSubjectMissedCards(subject, decks, logs, existingSession?.results, activeSession?.results)
+        : getSubjectMissedCards(subject as NDLESubject, decks, logs, existingSession?.results, activeSession?.results);
 
       if (wrongCards.length > 0) {
         subjectCards = wrongCards;
@@ -2053,9 +2235,14 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
     let sourcePool: Flashcard[] = [];
     if (activeSession.practiceArea) {
+      const isNmatArea = isNmatSubjectName(activeSession.practiceArea);
       for (const d of decks) {
+        if (isNmatArea !== isNmatDeck(d)) continue;
         for (const c of d.cards || []) {
-          if (resolveCardSubject(c, d.category) === activeSession.practiceArea) {
+          const matchesArea = isNmatArea
+            ? resolveNmatCardSubject(c, d.category) === activeSession.practiceArea
+            : resolveCardSubject(c, d.category) === activeSession.practiceArea;
+          if (matchesArea) {
             sourcePool.push({ ...c, deckId: c.deckId || d.id });
           }
         }
@@ -2141,11 +2328,9 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedSession));
-        if (updatedSession.practiceArea) {
-          const cfg = NDLE_SUBJECT_CONFIGS[updatedSession.practiceArea];
-          if (cfg) {
-            localStorage.setItem(`nutriboard_practice_session_${cfg.code}`, JSON.stringify(updatedSession));
-          }
+        const pCode = getSubjectCodeForArea(updatedSession.practiceArea);
+        if (pCode) {
+          localStorage.setItem(`nutriboard_practice_session_${pCode}`, JSON.stringify(updatedSession));
         }
       } catch {}
     }
@@ -2158,29 +2343,7 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
     const currentCard = activeSession.cardsQueue[activeSession.currentIndex];
     if (!currentCard) return;
 
-    // Apply SM-2 update via deckService to the card's parent deck
     const targetDeckId = currentCard.deckId || activeSession.deckId;
-    const updatedCard = await deckService.recordReview(
-      targetDeckId,
-      currentCard.id,
-      rating,
-      userAnswer,
-      isCorrect,
-      timeSpentSeconds,
-      activeSession.mode
-    );
-
-    // Refresh decks list in store state so UI stats immediately reflect the review
-    try {
-      const updatedDecks = await deckService.getDecks();
-      set({ decks: updatedDecks });
-    } catch {}
-
-    // Cloud sync card review (zero-login shared workspace & authenticated sync)
-    syncService.syncCardReview(targetDeckId, updatedCard).catch((err) =>
-      console.warn('Cloud sync on recordReview:', err)
-    );
-
     const newResult: CardReviewResult = {
       cardId: currentCard.id,
       userAnswer,
@@ -2193,22 +2356,22 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
     const nextIndex = activeSession.currentIndex + 1;
     const isCompleted = nextIndex >= activeSession.cardsQueue.length;
+    const nowIso = new Date().toISOString();
 
     const updatedSession: StudySessionState = {
       ...activeSession,
       currentIndex: nextIndex,
       results: [...activeSession.results, newResult],
       isCompleted,
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     };
 
-    // Update local session state & set saving status
     const sessionDeckId = activeSession.deckId;
     const isPracticeArea = sessionDeckId.startsWith('practice-area-') || Boolean(activeSession.practiceArea);
-    const practiceCode = activeSession.practiceArea
-      ? NDLE_SUBJECT_CONFIGS[activeSession.practiceArea]?.code
-      : (sessionDeckId.startsWith('practice-area-') ? sessionDeckId.replace('practice-area-', '') : null);
+    const practiceCode = getSubjectCodeForArea(activeSession.practiceArea) ||
+      (sessionDeckId.startsWith('practice-area-') ? sessionDeckId.replace('practice-area-', '') : null);
 
+    // 1. Synchronous instant UI state transition (< 2ms): advance to next card immediately without waiting on IndexedDB/cloud
     if (isCompleted) {
       set((state) => {
         const nextCheckpoints = { ...state.deckCheckpoints };
@@ -2222,6 +2385,10 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
         };
       });
 
+      if (localSessionSaveTimer) {
+        clearTimeout(localSessionSaveTimer);
+        localSessionSaveTimer = null;
+      }
       if (typeof window !== 'undefined') {
         try {
           localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -2248,17 +2415,41 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
         };
       });
 
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedSession));
-          if (sessionDeckId) localStorage.setItem(`nutrianki_deck_session_${sessionDeckId}`, JSON.stringify(updatedSession));
-          if (!isPracticeArea && targetDeckId && targetDeckId !== sessionDeckId) {
-            localStorage.setItem(`nutrianki_deck_session_${targetDeckId}`, JSON.stringify(updatedSession));
-          }
-          if (practiceCode) localStorage.setItem(`nutriboard_practice_session_${practiceCode}`, JSON.stringify(updatedSession));
-        } catch {}
-      }
+      // Debounce heavy localStorage JSON.stringify writes so clicking options/ratings stays crisp
+      scheduleSessionLocalStorageSave(updatedSession, sessionDeckId, targetDeckId, isPracticeArea, practiceCode);
     }
+
+    // 2. Apply SM-2 update via deckService (now uses in-memory cache + debounced IndexedDB flush)
+    const updatedCard = await deckService.recordReview(
+      targetDeckId,
+      currentCard.id,
+      rating,
+      userAnswer,
+      isCorrect,
+      timeSpentSeconds,
+      activeSession.mode
+    );
+
+    // Patch only the modified deck in Zustand memory instead of recomputing stats for all 87 decks
+    set((state) => ({
+      decks: state.decks.map((d) => {
+        if (d.id !== targetDeckId && !d.cards?.some((c) => c.id === currentCard.id)) {
+          return d;
+        }
+        const nextCards = (d.cards || []).map((c) => (c.id === currentCard.id ? updatedCard : c));
+        return {
+          ...d,
+          cards: nextCards,
+          stats: computeDeckStats(nextCards),
+          updatedAt: nowIso
+        };
+      })
+    }));
+
+    // Cloud sync card review in background
+    syncService.syncCardReview(targetDeckId, updatedCard).catch((err) =>
+      console.warn('Cloud sync on recordReview:', err)
+    );
 
     // Persist checkpoint & study log to cloud (Optimization #10: debounced checkpoint & buffered logs)
     if (isCompleted) {
@@ -2333,9 +2524,14 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
 
     let sourceCards: Flashcard[] = [];
     if (activeSession.practiceArea) {
+      const isNmatArea = isNmatSubjectName(activeSession.practiceArea);
       for (const d of decks) {
+        if (isNmatArea !== isNmatDeck(d)) continue;
         for (const c of d.cards || []) {
-          if (resolveCardSubject(c, d.category) === activeSession.practiceArea) {
+          const matchesArea = isNmatArea
+            ? resolveNmatCardSubject(c, d.category) === activeSession.practiceArea
+            : resolveCardSubject(c, d.category) === activeSession.practiceArea;
+          if (matchesArea) {
             sourceCards.push({ ...c, deckId: c.deckId || d.id });
           }
         }
@@ -2388,11 +2584,9 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(restartedSession));
-        if (restartedSession.practiceArea) {
-          const cfg = NDLE_SUBJECT_CONFIGS[restartedSession.practiceArea];
-          if (cfg) {
-            localStorage.setItem(`nutriboard_practice_session_${cfg.code}`, JSON.stringify(restartedSession));
-          }
+        const pCode = getSubjectCodeForArea(restartedSession.practiceArea);
+        if (pCode) {
+          localStorage.setItem(`nutriboard_practice_session_${pCode}`, JSON.stringify(restartedSession));
         }
       } catch {}
     }
@@ -2406,6 +2600,10 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
       clearTimeout(checkpointDebounceTimer);
       checkpointDebounceTimer = null;
     }
+    if (localSessionSaveTimer) {
+      clearTimeout(localSessionSaveTimer);
+      localSessionSaveTimer = null;
+    }
     const isFinished = !activeSession || activeSession.isCompleted || (Boolean(activeSession.cardsQueue && activeSession.cardsQueue.length > 0 && activeSession.currentIndex >= activeSession.cardsQueue.length));
 
     if (!isFinished && activeSession && (activeSession.currentIndex > 0 || (activeSession.results || []).length > 0)) {
@@ -2414,11 +2612,9 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
         try {
           localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(activeSession));
           localStorage.setItem(`nutrianki_deck_session_${activeSession.deckId}`, JSON.stringify(activeSession));
-          if (activeSession.practiceArea) {
-            const cfg = NDLE_SUBJECT_CONFIGS[activeSession.practiceArea];
-            if (cfg) {
-              localStorage.setItem(`nutriboard_practice_session_${cfg.code}`, JSON.stringify(activeSession));
-            }
+          const pCode = getSubjectCodeForArea(activeSession.practiceArea);
+          if (pCode) {
+            localStorage.setItem(`nutriboard_practice_session_${pCode}`, JSON.stringify(activeSession));
           }
         } catch {}
       }
@@ -2438,10 +2634,10 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
       }
       if (activeSession?.practiceArea && typeof window !== 'undefined') {
         try {
-          const cfg = NDLE_SUBJECT_CONFIGS[activeSession.practiceArea];
-          if (cfg) {
-            localStorage.removeItem(`nutriboard_practice_session_${cfg.code}`);
-            localStorage.removeItem(`nutrianki_deck_session_practice-area-${cfg.code}`);
+          const pCode = getSubjectCodeForArea(activeSession.practiceArea);
+          if (pCode) {
+            localStorage.removeItem(`nutriboard_practice_session_${pCode}`);
+            localStorage.removeItem(`nutrianki_deck_session_practice-area-${pCode}`);
           }
         } catch {}
       }

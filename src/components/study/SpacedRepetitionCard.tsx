@@ -51,54 +51,12 @@ export const SpacedRepetitionCard: React.FC<SpacedRepetitionCardProps> = ({
     setIsLoadingAi(false);
   }, [card.id]);
 
-  // Sync AI explanation if updated externally without un-flipping the card
+  // Sync AI explanation if already saved on the card (avoid firing background API calls on every card flip/change)
   useEffect(() => {
     if (card.aiExplanation && (card.aiExplanation.whyRight || card.aiExplanation.searchOverview)) {
       setAiExplanation(card.aiExplanation);
     }
-  }, [card.aiExplanation]);
-
-  // Pre-load cached AI explanation whenever card.id changes
-  useEffect(() => {
-    let isCancelled = false;
-
-    if (card.aiExplanation && (card.aiExplanation.whyRight || card.aiExplanation.searchOverview)) {
-      setAiExplanation(card.aiExplanation);
-      return;
-    }
-
-    const checkExistingExplanation = async () => {
-      try {
-        const res = await fetch('/api/explain-mc', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            question: card.front,
-            userAnswer: card.back,
-            correctAnswer: card.back,
-            allOptions: [card.back],
-            rationale: card.rationale || '',
-            cacheOnly: true
-          })
-        });
-
-        if (!isCancelled && res.ok) {
-          const data = await res.json();
-          if (data && (data.whyRight || data.searchOverview) && !data.unavailable) {
-            setAiExplanation(data);
-          }
-        }
-      } catch {
-        // Silently ignore background check
-      }
-    };
-
-    checkExistingExplanation();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [card.id, card.front, card.back, card.rationale]);
+  }, [card.id, card.aiExplanation]);
 
   const fetchAiExplanation = useCallback(async () => {
     if (isLoadingAi || (aiExplanation && !aiExplanation.unavailable)) return;

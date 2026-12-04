@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import React, { useEffect, useState, useMemo, useRef, useDeferredValue } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { 
   Plus, 
   ArrowUpDown,
@@ -43,7 +43,7 @@ import { CardFilterManager } from '@/components/filter/CardFilterManager';
 import { StudySessionSummary } from '@/components/study/StudySessionSummary';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { RndCongratulationsBanner } from '@/components/banner/RndCongratulationsBanner';
-import { NMAT_SUBJECT_LIST } from '@/types/nmat';
+import { NMATSubject, NMAT_SUBJECT_LIST, NMAT_SUBJECT_CONFIGS, isNmatDeck } from '@/types/nmat';
 import { toast } from 'sonner';
 
 
@@ -273,47 +273,55 @@ export default function NutriboardApp() {
     return sortedDecks.slice(startIndex, startIndex + deckPageSize);
   }, [sortedDecks, safeDeckPage, deckPageSize]);
 
-  // Canonical categories list (adapts dynamically to active exam track: NDLE vs NMAT)
+  // Canonical categories list (strictly isolated by active exam track: NDLE vs NMAT)
   const categories = useMemo(() => {
     const set = new Set<string>(['All']);
     if (currentTrack === 'NMAT') {
+      const ndleSet = new Set<string>(DECK_CATEGORIES);
       NMAT_SUBJECT_LIST.forEach((cat) => set.add(cat));
       decks
-        .filter((d) => d.track === 'NMAT' || (Array.isArray(d.tags) && d.tags.includes('track:nmat')))
+        .filter((d) => isNmatDeck(d))
         .forEach((deck) => {
-          if (deck.category) set.add(deck.category);
+          if (deck.category && !ndleSet.has(deck.category)) {
+            set.add(deck.category);
+          }
         });
     } else {
+      const nmatSet = new Set<string>(NMAT_SUBJECT_LIST);
       DECK_CATEGORIES.forEach((cat) => set.add(cat));
       decks
-        .filter((d) => d.track !== 'NMAT' && !(Array.isArray(d.tags) && d.tags.includes('track:nmat')))
+        .filter((d) => !isNmatDeck(d))
         .forEach((deck) => {
-          if (deck.category) set.add(deck.category);
+          if (deck.category && !nmatSet.has(deck.category)) {
+            set.add(deck.category);
+          }
         });
     }
     return Array.from(set);
   }, [decks, currentTrack]);
 
   const ndleDeckCount = useMemo(
-    () => decks.filter((d) => d.track !== 'NMAT' && !(Array.isArray(d.tags) && d.tags.includes('track:nmat'))).length,
+    () => decks.filter((d) => !isNmatDeck(d)).length,
     [decks]
   );
   const nmatDeckCount = useMemo(
-    () => decks.filter((d) => d.track === 'NMAT' || (Array.isArray(d.tags) && d.tags.includes('track:nmat'))).length,
+    () => decks.filter((d) => isNmatDeck(d)).length,
     [decks]
   );
 
   // Quick move deck into category handler (for DeckCard menu)
-  const handleUpdateDeckCategory = async (deckId: string, newCategory: DeckCategory) => {
+  const handleUpdateDeckCategory = async (deckId: string, newCategory: DeckCategory | string) => {
     const targetDeck = decks.find((d) => d.id === deckId);
     if (!targetDeck || targetDeck.category === newCategory) return;
 
     try {
-      const catConfig = CATEGORY_CONFIG[newCategory];
+      const isNmat = currentTrack === 'NMAT' || isNmatDeck(targetDeck);
+      const nmatCfg = isNmat ? NMAT_SUBJECT_CONFIGS[newCategory as NMATSubject] : undefined;
+      const ndleCfg = !isNmat ? CATEGORY_CONFIG[newCategory as DeckCategory] : undefined;
       await updateDeck(deckId, {
         category: newCategory,
-        color: catConfig?.color || targetDeck.color,
-        icon: catConfig?.icon || targetDeck.icon,
+        color: nmatCfg?.color || ndleCfg?.color || targetDeck.color,
+        icon: nmatCfg?.icon || ndleCfg?.icon || targetDeck.icon,
       });
       toast.success(`Moved "${targetDeck.title}" to ${newCategory}`);
     } catch (err: unknown) {
@@ -439,26 +447,24 @@ export default function NutriboardApp() {
             isPaused={isCompleted}
           />
 
-          {/* Body: Summary or Card View */}
-          <AnimatePresence mode="wait">
-            {isCompleted || !currentCard ? (
-              <StudySessionSummary
-                key="summary"
-                deckTitle={activeSession.deckTitle || 'Study Session'}
-                results={activeSession.results || []}
-                startTime={activeSession.startTime || 0}
-                streak={preferences.studyStreak || 1}
-                onRestart={(missedOnly) => restartCurrentSession(missedOnly)}
-                onReturnHome={endStudySession}
-              />
-            ) : (
-              <motion.div
-                key={currentCard.id}
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                transition={{ duration: 0.25 }}
-              >
+          {/* Body: Summary or Card View (snappy transition without 500ms mode="wait" lag) */}
+          {isCompleted || !currentCard ? (
+            <StudySessionSummary
+              key="summary"
+              deckTitle={activeSession.deckTitle || 'Study Session'}
+              results={activeSession.results || []}
+              startTime={activeSession.startTime || 0}
+              streak={preferences.studyStreak || 1}
+              onRestart={(missedOnly) => restartCurrentSession(missedOnly)}
+              onReturnHome={endStudySession}
+            />
+          ) : (
+            <motion.div
+              key={currentCard.id}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.1 }}
+            >
                 {activeSession.mode === 'spaced-repetition' && (
                   <SpacedRepetitionCard
                     card={currentCard}
@@ -514,7 +520,6 @@ export default function NutriboardApp() {
                 )}
               </motion.div>
             )}
-          </AnimatePresence>
         </div>
 
 
@@ -785,7 +790,7 @@ export default function NutriboardApp() {
                 }`}
               >
                 <Award className="w-3.5 h-3.5" />
-                <span>Board Readiness</span>
+                <span>{currentTrack === 'NMAT' ? 'NMAT Readiness' : 'Board Readiness'}</span>
               </button>
 
               <button
@@ -924,10 +929,10 @@ export default function NutriboardApp() {
               <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-subtle)] uppercase tracking-wider mb-2">
                 <span className="flex items-center gap-1.5 font-bold text-[var(--text-main)]">
                   <BookOpen className="w-3.5 h-3.5 text-[var(--primary)]" />
-                  Review Overview
+                  {currentTrack === 'NMAT' ? 'NMAT Review Overview' : 'NDLE Review Overview'}
                 </span>
                 <span className="text-[11px] font-medium text-[var(--text-muted)] lowercase first-letter:uppercase">
-                  Target: {Math.min(totalMastered, preferences.dailyGoal)} / {preferences.dailyGoal} cards
+                  {currentTrack === 'NMAT' ? 'NMAT Daily Target' : 'NDLE Daily Target'}: {Math.min(totalMastered, preferences.dailyGoal)} / {preferences.dailyGoal} cards
                 </span>
               </div>
 
@@ -975,7 +980,7 @@ export default function NutriboardApp() {
                   <BookOpen className="w-5 h-5 animate-pulse" />
                 </div>
                 <p className="text-xs font-semibold text-[var(--text-muted)]">
-                  Loading clinical review decks...
+                  {currentTrack === 'NMAT' ? 'Loading NMAT review decks...' : 'Loading clinical review decks...'}
                 </p>
               </div>
             ) : sortedDecks.length > 0 ? (
@@ -1140,7 +1145,7 @@ export default function NutriboardApp() {
                       : selectedCategory !== 'All'
                       ? `No decks found in ${selectedCategory}.`
                       : currentTrack === 'NMAT'
-                      ? 'Create or import your medical decks for Quantitative, Biology, Chemistry, Physics, and Reasoning.'
+                      ? 'Create or import your NMAT decks for Verbal, Inductive Reasoning, Quantitative, Perceptual Acuity, Biology, Physics, Social Science, and Chemistry.'
                       : 'Get started by creating your first deck or restoring preloaded sample decks.'}
                   </p>
                 </div>
@@ -1229,7 +1234,11 @@ export default function NutriboardApp() {
       {isCreatingDeck && (
         <DeckManager
           initialDeck={editingDeck}
-          defaultCategory={selectedCategory !== 'All' ? (selectedCategory as DeckCategory) : undefined}
+          defaultCategory={
+            selectedCategory !== 'All'
+              ? (selectedCategory as DeckCategory)
+              : (currentTrack === 'NMAT' ? 'Verbal' : 'Clinical Nutrition')
+          }
           onSaveDeck={createDeck}
           onUpdateDeck={updateDeck}
           onAddCard={addCard}
@@ -1290,10 +1299,12 @@ export default function NutriboardApp() {
                 </div>
                 <div>
                   <h3 className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-snug">
-                    Launch Mock Board Exam?
+                    {currentTrack === 'NMAT' ? 'Launch NMAT Simulation?' : 'Launch Mock Board Exam?'}
                   </h3>
-                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                    Official NDLE PRC-CBLE Simulation
+                  <p className={`text-[11px] font-semibold uppercase tracking-wider ${
+                    currentTrack === 'NMAT' ? 'text-sky-600 dark:text-sky-400' : 'text-emerald-600 dark:text-emerald-400'
+                  }`}>
+                    {currentTrack === 'NMAT' ? 'Official CEM NMAT Assessment' : 'Official NDLE PRC-CBLE Simulation'}
                   </p>
                 </div>
               </div>
