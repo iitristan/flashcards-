@@ -64,6 +64,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
 }) => {
   const {
     currentTrack,
+    setExamTrack,
     report,
     nmatReport,
     reviewLogs,
@@ -75,18 +76,16 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
     refresh,
   } = useBoardReadiness();
 
-  const {
-    decks,
-    activeSession,
-    startPracticeAreaSession,
-    preferences,
-    deckCheckpoints,
-    clearDeckCheckpoint,
-    cardGroupFilters,
-    nmatGroupFilters,
-    updateGroupFilterConfig,
-    toggleGroupFilterItem
-  } = useNutriStore();
+  const decks = useNutriStore((s) => s.decks);
+  const activeSession = useNutriStore((s) => s.activeSession);
+  const startPracticeAreaSession = useNutriStore((s) => s.startPracticeAreaSession);
+  const preferences = useNutriStore((s) => s.preferences);
+  const deckCheckpoints = useNutriStore((s) => s.deckCheckpoints);
+  const clearDeckCheckpoint = useNutriStore((s) => s.clearDeckCheckpoint);
+  const cardGroupFilters = useNutriStore((s) => s.cardGroupFilters);
+  const nmatGroupFilters = useNutriStore((s) => s.nmatGroupFilters);
+  const updateGroupFilterConfig = useNutriStore((s) => s.updateGroupFilterConfig);
+  const toggleGroupFilterItem = useNutriStore((s) => s.toggleGroupFilterItem);
   const isDark = preferences.theme === "dark";
   const isNmat = currentTrack === "NMAT";
 
@@ -107,29 +106,34 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
     setExpandedFilterSubject(null);
   }, [currentTrack]);
 
-  // Auto-refresh readiness stats whenever view mounts
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  // Single-pass memoized missed counts for all subjects in the active track (avoids O(N*M) recalculation on every click)
+  // Single-pass memoized missed counts for all subjects in the active track (O(N) with Map lookups)
   const missedCountsBySubject = useMemo(() => {
     const counts = new Map<string, number>();
     const latestLogMap = buildLatestLogMap(reviewLogs);
 
+    const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
+    if (activeSession?.results) {
+      for (const r of activeSession.results) activeMap.set(r.cardId, r);
+    }
+
+    // Pre-index checkpoint results by deckId -> Map<cardId, result> to eliminate O(N*M) nested .find()
+    const cpMaps = new Map<string, Map<string, { isCorrect: boolean; rating?: string }>>();
+    for (const [cpId, cp] of Object.entries(deckCheckpoints)) {
+      if (cp?.results && cp.results.length > 0) {
+        const m = new Map<string, { isCorrect: boolean; rating?: string }>();
+        for (const r of cp.results) m.set(r.cardId, r);
+        cpMaps.set(cpId, m);
+      }
+    }
+
     if (isNmat) {
       for (const s of NMAT_SUBJECT_LIST) counts.set(s, 0);
-      const nmatDecks = decks.filter((d) => isNmatDeck(d));
-      const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
-      if (activeSession?.results) {
-        for (const r of activeSession.results) activeMap.set(r.cardId, r);
-      }
-      for (const deck of nmatDecks) {
+      for (const deck of decks) {
+        if (!isNmatDeck(deck)) continue;
         for (const card of deck.cards || []) {
           const subj = resolveNmatCardSubject(card, deck.category);
           const cpId = `practice-area-${NMAT_SUBJECT_CONFIGS[subj].code}`;
-          const cp = deckCheckpoints[cpId];
-          const cpResult = cp?.results?.find((r) => r.cardId === card.id);
+          const cpResult = cpMaps.get(cpId)?.get(card.id);
           let isMissed = false;
           if (activeSession?.deckId === cpId && activeMap.has(card.id)) {
             const r = activeMap.get(card.id)!;
@@ -147,17 +151,12 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
       }
     } else {
       for (const s of NDLE_SUBJECT_LIST) counts.set(s, 0);
-      const ndleDecks = decks.filter((d) => !isNmatDeck(d));
-      const activeMap = new Map<string, { isCorrect: boolean; rating?: string }>();
-      if (activeSession?.results) {
-        for (const r of activeSession.results) activeMap.set(r.cardId, r);
-      }
-      for (const deck of ndleDecks) {
+      for (const deck of decks) {
+        if (isNmatDeck(deck)) continue;
         for (const card of deck.cards || []) {
           const subj = resolveCardSubject(card, deck.category);
           const cpId = `practice-area-${NDLE_SUBJECT_CONFIGS[subj].code}`;
-          const cp = deckCheckpoints[cpId];
-          const cpResult = cp?.results?.find((r) => r.cardId === card.id);
+          const cpResult = cpMaps.get(cpId)?.get(card.id);
           let isMissed = false;
           if (activeSession?.deckId === cpId && activeMap.has(card.id)) {
             const r = activeMap.get(card.id)!;
@@ -349,6 +348,22 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
       <div className="w-full max-w-2xl sm:max-w-3xl mx-auto py-6 sm:py-8 px-4 sm:px-6 space-y-7 sm:space-y-8 animate-in fade-in duration-300">
         {/* NMAT HERO GAUGE */}
         <div className="flex flex-col items-center justify-center text-center space-y-4 pt-2 sm:pt-4 pb-1">
+          <div className="inline-flex items-center gap-1 rounded-xl bg-muted/80 p-1 border border-border/50">
+            <button
+              type="button"
+              onClick={() => setExamTrack("NDLE")}
+              className="px-3 py-1 rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground transition-all cursor-pointer"
+            >
+              🥗 NDLE Practice Areas
+            </button>
+            <button
+              type="button"
+              onClick={() => setExamTrack("NMAT")}
+              className="px-3 py-1 rounded-lg text-xs font-bold bg-sky-600 text-white shadow-xs transition-all cursor-pointer"
+            >
+              🩺 NMAT Subtests (Active)
+            </button>
+          </div>
           <div className="relative flex items-center justify-center">
             <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="transform -rotate-90">
               <circle
@@ -873,6 +888,22 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
       {/* HERO SECTION: CIRCULAR DONUT GAUGE (Exact match to reference) */}
       {/* ------------------------------------------------------------- */}
       <div className="flex flex-col items-center justify-center text-center space-y-4 pt-2 sm:pt-4 pb-1">
+        <div className="inline-flex items-center gap-1 rounded-xl bg-muted/80 p-1 border border-border/50">
+          <button
+            type="button"
+            onClick={() => setExamTrack("NDLE")}
+            className="px-3 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white shadow-xs transition-all cursor-pointer"
+          >
+            🥗 NDLE Practice Areas (Active)
+          </button>
+          <button
+            type="button"
+            onClick={() => setExamTrack("NMAT")}
+            className="px-3 py-1 rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground transition-all cursor-pointer"
+          >
+            🩺 Switch to NMAT
+          </button>
+        </div>
         {/* Donut Chart Container */}
         <div className="relative flex items-center justify-center">
           <svg

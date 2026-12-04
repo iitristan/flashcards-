@@ -361,12 +361,17 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
   // Exam Track & Registration Milestone (SSR deterministic defaults to prevent hydration mismatch)
   currentTrack: 'NDLE',
   setExamTrack: (track) => {
+    const updatedPrefs: UserPreferences = { ...get().preferences, examTrack: track };
     try {
       if (typeof window !== 'undefined') {
         localStorage.setItem(EXAM_TRACK_STORAGE_KEY, track);
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(updatedPrefs));
       }
     } catch {}
-    set({ currentTrack: track });
+    set({ currentTrack: track, preferences: updatedPrefs });
+    if (get().user) {
+      syncService.pushPreferences(updatedPrefs).catch(() => {});
+    }
   },
   dismissRndBanner: false,
   setDismissRndBanner: (dismiss) => {

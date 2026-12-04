@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   SlidersHorizontal,
@@ -106,8 +106,9 @@ export const CardFilterManager: React.FC = () => {
   const [editLabel, setEditLabel] = useState('');
   const [editTag, setEditTag] = useState('');
 
-  // Search filter inside assigned/unassigned cards
+  // Search filter inside assigned/unassigned cards (deferred so typing never stalls)
   const [cardSearch, setCardSearch] = useState('');
+  const deferredCardSearch = useDeferredValue(cardSearch);
 
   // Card tagging modal/popover state
   const [taggingCardId, setTaggingCardId] = useState<string | null>(null);
@@ -166,94 +167,82 @@ export const CardFilterManager: React.FC = () => {
     }
   };
 
-  // Helper: check if a card belongs to a specific group
-  const isCardInGroup = (card: Flashcard, deckCategory: string, group: CardGroupFilterConfig): boolean => {
-    if (card.unassigned) return false;
-    if (card.practiceAreaId) {
-      return card.practiceAreaId === group.id;
-    }
-    if (group.nmatSubject) {
-      return resolveNmatCardSubject(card, deckCategory) === group.nmatSubject;
-    }
-    if (group.ndleSubject) {
-      const resolved = resolveCardSubject(card, deckCategory);
-      if (resolved === group.ndleSubject) {
-        return true;
-      }
-    } else if (group.category) {
-      if (deckCategory === group.category) {
-        return true;
-      } else if ((card.tags || []).some(t => t.toLowerCase() === group.category?.toLowerCase())) {
-        return true;
-      }
-    }
-    return false;
-  };
+  // Single-pass O(N) card indexing across all active-track groups + unassigned bucket
+  const cardGroupIndex = useMemo(() => {
+    const cardsByGroup: Record<string, Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }>> = {};
+    const groupCardCounts: Record<string, number> = {};
+    const unassignedCards: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = [];
+    const groupKeySet = new Set(groupKeys);
 
-  // Helper: check if a card belongs to ANY active practice area
-  const isCardAssigned = (card: Flashcard, deckCategory: string): boolean => {
-    if (card.unassigned) return false;
-    if (card.practiceAreaId) {
-      return groupKeys.includes(card.practiceAreaId);
+    const nmatSubjToKey = new Map<string, string>();
+    const ndleSubjToKey = new Map<string, string>();
+    const catToKey = new Map<string, string>();
+    for (const key of groupKeys) {
+      cardsByGroup[key] = [];
+      groupCardCounts[key] = 0;
+      const grp = activeGroupFilters[key];
+      if (!grp) continue;
+      if (grp.nmatSubject) nmatSubjToKey.set(grp.nmatSubject, key);
+      if (grp.ndleSubject) ndleSubjToKey.set(grp.ndleSubject, key);
+      if (grp.category) catToKey.set(grp.category.toLowerCase(), key);
     }
-    return groupKeys.some(k => activeGroupFilters[k] && isCardInGroup(card, deckCategory, activeGroupFilters[k]));
-  };
-
-  // 1. Gather all cards that belong to active group (strictly scoped to active track)
-  const allGroupCards: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = useMemo(() => {
-    if (!activeGroup) return [];
-    const list: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = [];
 
     for (const deck of trackDecks) {
+      const deckCatLower = (deck.category || '').toLowerCase();
       for (const card of deck.cards || []) {
-        if (isCardInGroup(card, deck.category, activeGroup)) {
-          list.push({
-            card,
-            deckTitle: deck.title,
-            deckCategory: deck.category,
-            deckId: deck.id
-          });
-        }
-      }
-    }
-    return list;
-  }, [trackDecks, activeGroup]);
+        const entry = {
+          card,
+          deckTitle: deck.title,
+          deckCategory: deck.category,
+          deckId: deck.id
+        };
 
-  // 2. Gather all Unassigned cards (strictly scoped to active track)
-  const unassignedCards: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = useMemo(() => {
-    const list: Array<{ card: Flashcard; deckTitle: string; deckCategory: string; deckId: string }> = [];
-    for (const deck of trackDecks) {
-      for (const card of deck.cards || []) {
-        if (!isCardAssigned(card, deck.category)) {
-          list.push({
-            card,
-            deckTitle: deck.title,
-            deckCategory: deck.category,
-            deckId: deck.id
-          });
+        if (card.unassigned) {
+          unassignedCards.push(entry);
+          continue;
         }
-      }
-    }
-    return list;
-  }, [trackDecks, groupKeys, activeGroupFilters]);
 
-  // Memoized card counts per group (single pass over trackDecks)
-  const groupCardCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const key of groupKeys) counts[key] = 0;
-    for (const d of trackDecks) {
-      for (const c of d.cards || []) {
-        for (const key of groupKeys) {
-          const grp = activeGroupFilters[key];
-          if (grp && isCardInGroup(c, d.category, grp)) {
-            counts[key] += 1;
-            break;
+        let assignedKey: string | undefined;
+        if (card.practiceAreaId) {
+          if (groupKeySet.has(card.practiceAreaId)) {
+            assignedKey = card.practiceAreaId;
+          }
+        } else if (isNmat) {
+          const nmatSubj = resolveNmatCardSubject(card, deck.category);
+          assignedKey = nmatSubjToKey.get(nmatSubj);
+        } else {
+          const ndleSubj = resolveCardSubject(card, deck.category);
+          assignedKey = ndleSubjToKey.get(ndleSubj) || catToKey.get(deckCatLower);
+          if (!assignedKey && card.tags) {
+            for (const t of card.tags) {
+              const k = catToKey.get(t.toLowerCase());
+              if (k) {
+                assignedKey = k;
+                break;
+              }
+            }
           }
         }
+
+        if (assignedKey && cardsByGroup[assignedKey]) {
+          cardsByGroup[assignedKey].push(entry);
+          groupCardCounts[assignedKey] += 1;
+        } else {
+          unassignedCards.push(entry);
+        }
       }
     }
-    return counts;
-  }, [trackDecks, groupKeys, activeGroupFilters]);
+
+    return { cardsByGroup, groupCardCounts, unassignedCards };
+  }, [trackDecks, groupKeys, activeGroupFilters, isNmat]);
+
+  const allGroupCards = useMemo(() => {
+    if (!activeGroup) return [];
+    return cardGroupIndex.cardsByGroup[activeGroup.id] || [];
+  }, [cardGroupIndex, activeGroup]);
+
+  const unassignedCards = cardGroupIndex.unassignedCards;
+  const groupCardCounts = cardGroupIndex.groupCardCounts;
 
   // Helper to test if a card matches a filter item
   const cardMatchesFilter = (card: Flashcard, filter: CardGroupFilterItem): boolean => {
@@ -267,19 +256,28 @@ export const CardFilterManager: React.FC = () => {
     return false;
   };
 
-  // Calculate card counts per filter item in active group
+  // Pre-compute card searchable text once per active group so filterCounts doesn't allocate lowercase strings per filter
   const filterCounts = useMemo(() => {
     const map = new Map<string, number>();
     if (!activeGroup) return map;
 
-    for (const f of activeGroup.filters) {
-      let count = 0;
-      for (const item of allGroupCards) {
-        if (cardMatchesFilter(item.card, f)) {
-          count++;
+    const filterQueries = activeGroup.filters.map((f) => ({
+      id: f.id,
+      q: f.tag.trim().toLowerCase(),
+    }));
+    for (const fq of filterQueries) map.set(fq.id, 0);
+
+    for (const item of allGroupCards) {
+      const c = item.card;
+      const tagsLower = (c.tags || []).map((t) => t.toLowerCase());
+      const blob = `${(c.front || '').toLowerCase()}\n${(c.back || '').toLowerCase()}\n${(c.rationale || '').toLowerCase()}`;
+      for (const fq of filterQueries) {
+        if (!fq.q) {
+          map.set(fq.id, (map.get(fq.id) || 0) + 1);
+        } else if (tagsLower.some((t) => t.includes(fq.q) || fq.q.includes(t)) || blob.includes(fq.q)) {
+          map.set(fq.id, (map.get(fq.id) || 0) + 1);
         }
       }
-      map.set(f.id, count);
     }
     return map;
   }, [activeGroup, allGroupCards]);
@@ -288,7 +286,7 @@ export const CardFilterManager: React.FC = () => {
   const displayCards = useMemo(() => {
     if (selectedGroupId === 'unassigned') {
       let result = [...unassignedCards];
-      const q = cardSearch.trim().toLowerCase();
+      const q = deferredCardSearch.trim().toLowerCase();
       if (q) {
         result = result.filter(item =>
           (item.card.front || '').toLowerCase().includes(q) ||
@@ -333,7 +331,7 @@ export const CardFilterManager: React.FC = () => {
     }
 
     // Filter by search query
-    const q = (cardSearch || activeGroup.searchQuery || '').trim().toLowerCase();
+    const q = (deferredCardSearch || activeGroup.searchQuery || '').trim().toLowerCase();
     if (q) {
       result = result.filter(item =>
         (item.card.front || '').toLowerCase().includes(q) ||
@@ -361,7 +359,7 @@ export const CardFilterManager: React.FC = () => {
     }
 
     return result;
-  }, [allGroupCards, activeGroup, cardSearch, selectedGroupId, unassignedCards]);
+  }, [allGroupCards, activeGroup, deferredCardSearch, selectedGroupId, unassignedCards]);
 
   // Pagination calculations
   const totalCards = displayCards.length;

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useEffect, useState, useMemo, useRef, useDeferredValue } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useDeferredValue, useTransition } from 'react';
 import { motion } from 'framer-motion';
 import { 
   Plus, 
@@ -87,6 +87,15 @@ export default function NutriboardApp() {
 
   // Local UI states
   const [activeTab, setActiveTab] = useState<'decks' | 'readiness' | 'filters' | 'analytics'>('decks');
+  const [visualTab, setVisualTab] = useState<'decks' | 'readiness' | 'filters' | 'analytics'>('decks');
+  const [, startTabTransition] = useTransition();
+
+  const handleTabChange = (tab: 'decks' | 'readiness' | 'filters' | 'analytics') => {
+    setVisualTab(tab);
+    startTabTransition(() => {
+      setActiveTab(tab);
+    });
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [editingDeck, setEditingDeck] = useState<Deck | null>(null);
@@ -121,7 +130,7 @@ export default function NutriboardApp() {
 
       if ((e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) && !activeSession) {
         e.preventDefault();
-        setActiveTab('decks');
+        handleTabChange('decks');
         setTimeout(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
@@ -377,8 +386,9 @@ export default function NutriboardApp() {
       try {
         await deleteDeck(deckId);
         toast.success('Deck deleted successfully');
-      } catch (err: any) {
-        toast.error(err?.message || 'Failed to delete deck');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to delete deck';
+        toast.error(msg);
       } finally {
         setDeletingDeckId(null);
       }
@@ -391,7 +401,7 @@ export default function NutriboardApp() {
   };
 
   const handleNavigateToDeck = () => {
-    setActiveTab('decks');
+    handleTabChange('decks');
     setSelectedCategory('All');
     setSearchQuery('');
     setEditingDeck(null);
@@ -770,9 +780,9 @@ export default function NutriboardApp() {
             {/* View Switcher Tabs */}
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-xs overflow-x-auto scrollbar-none">
               <button
-                onClick={() => setActiveTab('decks')}
+                onClick={() => handleTabChange('decks')}
                 className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  activeTab === 'decks'
+                  visualTab === 'decks'
                     ? 'bg-[var(--primary)] text-white shadow-xs'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)]'
                 }`}
@@ -782,9 +792,9 @@ export default function NutriboardApp() {
               </button>
 
               <button
-                onClick={() => setActiveTab('readiness')}
+                onClick={() => handleTabChange('readiness')}
                 className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  activeTab === 'readiness'
+                  visualTab === 'readiness'
                     ? 'bg-[var(--primary)] text-white shadow-xs'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)]'
                 }`}
@@ -794,9 +804,9 @@ export default function NutriboardApp() {
               </button>
 
               <button
-                onClick={() => setActiveTab('filters')}
+                onClick={() => handleTabChange('filters')}
                 className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  activeTab === 'filters'
+                  visualTab === 'filters'
                     ? 'bg-[var(--primary)] text-white shadow-xs'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)]'
                 }`}
@@ -806,9 +816,9 @@ export default function NutriboardApp() {
               </button>
 
               <button
-                onClick={() => setActiveTab('analytics')}
+                onClick={() => handleTabChange('analytics')}
                 className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  activeTab === 'analytics'
+                  visualTab === 'analytics'
                     ? 'bg-[var(--primary)] text-white shadow-xs'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)]'
                 }`}
@@ -1207,7 +1217,7 @@ export default function NutriboardApp() {
           <div>
             <BoardReadinessView
               initialSearchQuery={searchQuery}
-              onOpenFilterManager={() => setActiveTab('filters')}
+              onOpenFilterManager={() => handleTabChange('filters')}
               onStartSubjectPractice={(subject, searchTxt, filter, sort, options) => {
                 const effectiveQuery = (searchTxt || searchQuery || '').trim();
                 startPracticeAreaSession(subject, {

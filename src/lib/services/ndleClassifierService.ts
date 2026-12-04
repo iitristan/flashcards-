@@ -64,20 +64,26 @@ const FOOD_SERVICE_KEYWORDS: (string | RegExp)[] = [
   /\bleavening\b/i, /\bgluten development\b/i, /\bkitchen layout\b/i, /\bwork triangle\b/i
 ];
 
+function buildCombinedRegex(keywords: (string | RegExp)[]): RegExp {
+  const parts = keywords.map((kw) =>
+    typeof kw === "string"
+      ? kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      : kw.source
+  );
+  return new RegExp(`(?:${parts.join("|")})`, "gi");
+}
+
+const CLINICAL_REGEX = buildCombinedRegex(CLINICAL_BIOCHEM_KEYWORDS);
+const COMMUNITY_REGEX = buildCombinedRegex(COMMUNITY_PUBLIC_HEALTH_KEYWORDS);
+const FOOD_SERVICE_REGEX = buildCombinedRegex(FOOD_SERVICE_KEYWORDS);
+
 /**
- * Score text against keyword collections for instant deterministic heuristics
+ * Score text against a pre-compiled combined regex (O(1) regex pass instead of 120+ regex evaluations)
  */
-function scoreKeywords(text: string, keywords: (string | RegExp)[]): number {
-  let score = 0;
-  for (const kw of keywords) {
-    if (typeof kw === "string") {
-      if (text.toLowerCase().includes(kw.toLowerCase())) score += 1;
-    } else {
-      const matches = text.match(kw);
-      if (matches) score += matches.length;
-    }
-  }
-  return score;
+function scoreCombinedRegex(text: string, combinedRegex: RegExp): number {
+  combinedRegex.lastIndex = 0;
+  const matches = text.match(combinedRegex);
+  return matches ? matches.length : 0;
 }
 
 /**
@@ -146,9 +152,9 @@ export function classifyCardHeuristic(card: {
     (card.tags || []).join(" "),
   ].join(" ");
 
-  const clinicalScore = scoreKeywords(fullText, CLINICAL_BIOCHEM_KEYWORDS);
-  const communityScore = scoreKeywords(fullText, COMMUNITY_PUBLIC_HEALTH_KEYWORDS);
-  const foodServiceScore = scoreKeywords(fullText, FOOD_SERVICE_KEYWORDS);
+  const clinicalScore = scoreCombinedRegex(fullText, CLINICAL_REGEX);
+  const communityScore = scoreCombinedRegex(fullText, COMMUNITY_REGEX);
+  const foodServiceScore = scoreCombinedRegex(fullText, FOOD_SERVICE_REGEX);
 
   const totalScore = clinicalScore + communityScore + foodServiceScore;
 

@@ -96,18 +96,22 @@ function getStoredCbleAttempts(): Array<{
 }
 
 export function useBoardReadiness() {
-  const { decks, loadDecks, currentTrack } = useNutriStore();
+  const decks = useNutriStore((s) => s.decks);
+  const loadDecks = useNutriStore((s) => s.loadDecks);
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const setExamTrack = useNutriStore((s) => s.setExamTrack);
+
   const [reviewLogs, setReviewLogs] = useState<StudyLogEntry[]>([]);
   const [cbleAttempts, setCbleAttempts] = useState<
     Array<{ subject: string; isCorrect: boolean; timestamp: string; track?: string }>
-  >(getStoredCbleAttempts);
+  >([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(true);
   const [isCategorizing, setIsCategorizing] = useState(false);
   const [categorizeProgress, setCategorizeProgress] = useState<{
     current: number;
     total: number;
   }>({ current: 0, total: 0 });
-  const hasLoadedLogsOnce = useRef(false);
+  const hasLoadedOnce = useRef(false);
 
   const fetchLogs = useCallback(async () => {
     try {
@@ -115,7 +119,7 @@ export function useBoardReadiness() {
       const logs = await deckService.getReviewLogs();
       setReviewLogs(logs);
       setCbleAttempts(getStoredCbleAttempts());
-      hasLoadedLogsOnce.current = true;
+      hasLoadedOnce.current = true;
     } catch (e) {
       console.warn("Failed to reload review logs for board readiness:", e);
     } finally {
@@ -123,26 +127,28 @@ export function useBoardReadiness() {
     }
   }, []);
 
-  // Load logs once on mount (instead of re-reading IndexedDB on every single deck state tweak)
+  // Load logs and CBLE attempts once asynchronously on mount so initial tab click renders immediately
   useEffect(() => {
-    if (hasLoadedLogsOnce.current) return;
+    if (hasLoadedOnce.current) return;
     let isMounted = true;
 
-    deckService
-      .getReviewLogs()
-      .then((logs) => {
+    Promise.resolve().then(async () => {
+      try {
+        const logs = await deckService.getReviewLogs();
+        const storedAttempts = getStoredCbleAttempts();
         if (isMounted) {
           setReviewLogs(logs);
+          setCbleAttempts(storedAttempts);
           setIsLoadingLogs(false);
-          hasLoadedLogsOnce.current = true;
+          hasLoadedOnce.current = true;
         }
-      })
-      .catch((e) => {
+      } catch (e) {
         console.warn("Failed to load review logs for board readiness:", e);
         if (isMounted) {
           setIsLoadingLogs(false);
         }
-      });
+      }
+    });
 
     return () => {
       isMounted = false;
@@ -261,6 +267,7 @@ export function useBoardReadiness() {
 
   return {
     currentTrack,
+    setExamTrack,
     report,
     nmatReport,
     reviewLogs,

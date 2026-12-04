@@ -24,14 +24,21 @@ import { isNmatDeck } from '@/types/nmat';
 import { Flashcard, StudyLogEntry } from '@/types';
 
 export const LearningAnalytics: React.FC = () => {
-  const { analytics, loadAnalytics, preferences, decks, currentTrack, cardGroupFilters, nmatGroupFilters } = useNutriStore();
+  const preferences = useNutriStore((s) => s.preferences);
+  const decks = useNutriStore((s) => s.decks);
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const cardGroupFilters = useNutriStore((s) => s.cardGroupFilters);
+  const nmatGroupFilters = useNutriStore((s) => s.nmatGroupFilters);
   const [selectedFilterGroup, setSelectedFilterGroup] = useState<string>('all');
   const [reviewLogs, setReviewLogs] = useState<StudyLogEntry[]>([]);
 
   useEffect(() => {
-    loadAnalytics();
-    deckService.getReviewLogs().then(setReviewLogs).catch(() => {});
-  }, [loadAnalytics]);
+    let mounted = true;
+    deckService.getReviewLogs().then((logs) => {
+      if (mounted) setReviewLogs(logs);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     setSelectedFilterGroup('all');
@@ -130,7 +137,7 @@ export const LearningAnalytics: React.FC = () => {
       }
     });
     return f;
-  }, [currentCards, groupConfig, analytics]);
+  }, [currentCards]);
 
   const totalCardsInDecks = currentCards.length;
 
@@ -157,14 +164,18 @@ export const LearningAnalytics: React.FC = () => {
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const now = new Date();
     const goal = preferences.dailyGoal || 15;
+    const countByDate = new Map<string, number>();
+    for (const l of trackScopedLogs) {
+      const datePart = (l.timestamp || l.createdAt || '').slice(0, 10);
+      if (datePart) countByDate.set(datePart, (countByDate.get(datePart) || 0) + 1);
+    }
     const days = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
       d.setDate(now.getDate() - i);
       const dateStr = d.toISOString().split('T')[0];
       const dayLabel = i === 0 ? 'Today' : dayNames[d.getDay()];
-      const count = trackScopedLogs.filter((l) => (l.timestamp || l.createdAt || '').startsWith(dateStr)).length;
-      days.push({ dayLabel, date: dateStr, count, goal });
+      days.push({ dayLabel, date: dateStr, count: countByDate.get(dateStr) || 0, goal });
     }
     return days;
   }, [trackScopedLogs, preferences.dailyGoal]);
