@@ -39,10 +39,10 @@ const CATEGORIES: DeckCategory[] = [
 ];
 
 const ICONS = [
-  { id: 'Stethoscope', label: 'Clinical', icon: '🩺' },
-  { id: 'Sparkles', label: 'Biochem', icon: '✨' },
-  { id: 'Calculator', label: 'Calculations', icon: '🧮' },
-  { id: 'BookOpen', label: 'General', icon: '📖' },
+  { id: 'Stethoscope', label: 'Clinical / Bio', icon: '🩺' },
+  { id: 'Sparkles', label: 'Chem / Lab', icon: '🧪' },
+  { id: 'Calculator', label: 'Quant / Physics', icon: '🧮' },
+  { id: 'BookOpen', label: 'Verbal / General', icon: '📖' },
   { id: 'Apple', label: 'Dietetics', icon: '🍎' },
 ];
 
@@ -1080,21 +1080,21 @@ export const DeckManager: React.FC<DeckManagerProps> = ({
                       type="text"
                       value={option1}
                       onChange={(e) => setOption1(e.target.value)}
-                      placeholder="Distractor 1 (e.g. 1.2 to 1.4 g/kg/day)"
+                      placeholder={isNmat ? "Distractor 1 (e.g. 9.8 m/s²)" : "Distractor 1 (e.g. 1.2 to 1.4 g/kg/day)"}
                       className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                     />
                     <input
                       type="text"
                       value={option2}
                       onChange={(e) => setOption2(e.target.value)}
-                      placeholder="Distractor 2 (e.g. 1.5 to 2.0 g/kg/day)"
+                      placeholder={isNmat ? "Distractor 2 (e.g. 4.9 m/s²)" : "Distractor 2 (e.g. 1.5 to 2.0 g/kg/day)"}
                       className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                     />
                     <input
                       type="text"
                       value={option3}
                       onChange={(e) => setOption3(e.target.value)}
-                      placeholder="Distractor 3 (e.g. 0.3 to 0.5 g/kg/day)"
+                      placeholder={isNmat ? "Distractor 3 (e.g. 19.6 m/s²)" : "Distractor 3 (e.g. 0.3 to 0.5 g/kg/day)"}
                       className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                     />
                   </div>

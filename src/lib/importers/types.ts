@@ -7,8 +7,8 @@ export interface ImportProgress {
 }
 
 export interface AnkiImportOptions {
-  categoryMapping?: Record<string, DeckCategory>;
-  defaultCategory?: DeckCategory;
+  categoryMapping?: Record<string, DeckCategory | string>;
+  defaultCategory?: DeckCategory | string;
   includeMedia?: boolean;
   selectedDeckIds?: (string | number)[];
   onProgress?: (progress: ImportProgress) => void;
@@ -16,14 +16,14 @@ export interface AnkiImportOptions {
 
 export interface PdfImportOptions {
   deckTitle?: string;
-  category?: DeckCategory;
+  category?: DeckCategory | string;
   tags?: string[];
   onProgress?: (progress: ImportProgress) => void;
 }
 
 export interface HtmlImportOptions {
   deckTitle?: string;
-  category?: DeckCategory;
+  category?: DeckCategory | string;
   tags?: string[];
   onProgress?: (progress: ImportProgress) => void;
 }
@@ -45,7 +45,7 @@ export interface BulkImportItem {
   format: ImportableFileFormat;
   status: 'pending' | 'previewing' | 'ready' | 'importing' | 'success' | 'error';
   deckTitle: string;
-  category: DeckCategory;
+  category: DeckCategory | string;
   estimatedCards: number;
   detectedDecksCount: number;
   selected: boolean;

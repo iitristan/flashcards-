@@ -1,6 +1,7 @@
 import { z } from "zod";
 import pg from "pg";
 import { getNeonPool, hasNeonDatabaseUrl } from "@/lib/neon";
+import { ensureTrackSchemaColumns } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -20,6 +21,9 @@ const cardSchema = z.object({
   options: z.array(z.string()).optional(),
   tags: z.array(z.string()).optional(),
   ndleSubject: z.string().optional(),
+  nmatSubject: z.string().optional(),
+  practiceAreaId: z.string().optional(),
+  unassigned: z.boolean().optional(),
   difficulty: z.enum(["easy", "medium", "hard"]).optional(),
   leitnerBox: z.number().optional(),
   userNotes: z.string().optional(),
@@ -37,6 +41,7 @@ const deckSchema = z.object({
   icon: z.string().optional(),
   color: z.string().optional(),
   tags: z.array(z.string()).optional(),
+  track: z.enum(["NDLE", "NMAT"]).optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
   cards: z.array(cardSchema).optional(),
@@ -83,7 +88,7 @@ async function upsertCards(client: pg.PoolClient, deckId: string, cards: CardInp
     const chunk = cards.slice(offset, offset + 100);
     const values: unknown[] = [];
     const rows = chunk.map((card, index) => {
-      const start = index * 15;
+      const start = index * 18;
       const sm2 = card.sm2 ?? {
         interval: 0,
         easeFactor: 2.5,
@@ -99,6 +104,9 @@ async function upsertCards(client: pg.PoolClient, deckId: string, cards: CardInp
         JSON.stringify(card.options ?? []),
         JSON.stringify(card.tags ?? []),
         card.ndleSubject ?? null,
+        card.nmatSubject ?? null,
+        card.practiceAreaId ?? null,
+        Boolean(card.unassigned),
         card.difficulty ?? null,
         card.leitnerBox ?? 1,
         card.userNotes ?? "",
@@ -111,14 +119,16 @@ async function upsertCards(client: pg.PoolClient, deckId: string, cards: CardInp
       return `(${parameter(1)}, ${parameter(2)}, ${parameter(3)}, ${parameter(4)},
         ${parameter(5)}, ${parameter(6)}::jsonb, ${parameter(7)}::jsonb,
         ${parameter(8)}, ${parameter(9)}, ${parameter(10)}, ${parameter(11)},
-        ${parameter(12)}::jsonb, ${parameter(13)}::timestamptz,
-        COALESCE(${parameter(14)}::timestamptz, NOW()),
-        COALESCE(${parameter(15)}::timestamptz, NOW()))`;
+        ${parameter(12)}, ${parameter(13)}, ${parameter(14)},
+        ${parameter(15)}::jsonb, ${parameter(16)}::timestamptz,
+        COALESCE(${parameter(17)}::timestamptz, NOW()),
+        COALESCE(${parameter(18)}::timestamptz, NOW()))`;
     });
 
     await client.query(
       `INSERT INTO public.flashcards
         (id, deck_id, front, back, rationale, options, tags, ndle_subject,
+         nmat_subject, practice_area_id, unassigned,
          difficulty, leitner_box, user_notes, sm2, last_reviewed_at, created_at, updated_at)
        VALUES ${rows.join(",")}
        ON CONFLICT (id) DO UPDATE SET
@@ -129,6 +139,9 @@ async function upsertCards(client: pg.PoolClient, deckId: string, cards: CardInp
         options = EXCLUDED.options,
         tags = EXCLUDED.tags,
         ndle_subject = EXCLUDED.ndle_subject,
+        nmat_subject = EXCLUDED.nmat_subject,
+        practice_area_id = EXCLUDED.practice_area_id,
+        unassigned = EXCLUDED.unassigned,
         difficulty = EXCLUDED.difficulty,
         leitner_box = EXCLUDED.leitner_box,
         user_notes = EXCLUDED.user_notes,
@@ -144,15 +157,17 @@ export async function GET() {
   if (!hasNeonDatabaseUrl) return databaseUnavailable();
 
   try {
+    await ensureTrackSchemaColumns();
     const database = getNeonPool();
     const [decks, cards] = await Promise.all([
       database.query(
-        `SELECT id, title, description, category, icon, color, tags, created_at, updated_at
+        `SELECT id, title, description, category, icon, color, tags, track, created_at, updated_at
          FROM public.decks
          ORDER BY updated_at DESC NULLS LAST`,
       ),
       database.query(
         `SELECT id, deck_id, front, back, rationale, options, tags, ndle_subject,
+                nmat_subject, practice_area_id, unassigned,
                 difficulty, leitner_box, user_notes, sm2, last_reviewed_at, created_at, updated_at
          FROM public.flashcards
          ORDER BY created_at ASC NULLS LAST`,
@@ -178,15 +193,19 @@ export async function POST(request: Request) {
 
   const deck = parsed.data;
   const cards = deck.cards ?? [];
+  const resolvedTrack =
+    deck.track || (deck.tags?.includes("track:nmat") ? "NMAT" : "NDLE");
+  const defaultCategory = resolvedTrack === "NMAT" ? "Verbal" : "Clinical Nutrition";
 
   try {
+    await ensureTrackSchemaColumns();
     await withTransaction(async (client) => {
       await client.query(
         `INSERT INTO public.decks
-          (id, title, description, category, icon, color, tags, created_at, updated_at)
+          (id, title, description, category, icon, color, tags, track, created_at, updated_at)
          VALUES
-          ($1, $2, $3, $4, $5, $6, $7::jsonb,
-           COALESCE($8::timestamptz, NOW()), COALESCE($9::timestamptz, NOW()))
+          ($1, $2, $3, $4, $5, $6, $7::jsonb, $8,
+           COALESCE($9::timestamptz, NOW()), COALESCE($10::timestamptz, NOW()))
          ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           description = EXCLUDED.description,
@@ -194,15 +213,17 @@ export async function POST(request: Request) {
           icon = EXCLUDED.icon,
           color = EXCLUDED.color,
           tags = EXCLUDED.tags,
+          track = COALESCE(EXCLUDED.track, public.decks.track, 'NDLE'),
           updated_at = EXCLUDED.updated_at`,
         [
           deck.id,
           deck.title,
           deck.description ?? "",
-          deck.category ?? "Clinical Nutrition",
-          deck.icon ?? "🥑",
+          deck.category ?? defaultCategory,
+          deck.icon ?? (resolvedTrack === "NMAT" ? "Calculator" : "🥑"),
           deck.color ?? "#7FA98B",
           JSON.stringify(deck.tags ?? []),
+          resolvedTrack,
           deck.createdAt ?? null,
           deck.updatedAt ?? null,
         ],

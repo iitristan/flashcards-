@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, Heart } from 'lucide-react';
+import { useNutriStore } from '@/lib/store/useNutriStore';
 
-const ENCOURAGING_QUOTES = [
+const NDLE_QUOTES = [
   "You're doing amazing! One flashcard at a time, future RND! 🥗",
   "Remember: 1g Nitrogen = 6.25g Protein! Keep going! 🧠",
   "Hydration check! Drink some water while studying 💧",
@@ -14,29 +15,41 @@ const ENCOURAGING_QUOTES = [
   "Nutritional biochemistry looks good on you! 🍎"
 ];
 
+const NMAT_QUOTES = [
+  "One problem at a time—you're building 90+ NMAT momentum! 🩺",
+  "Part 1 speed + Part 2 science mastery = medical school ready! 🧠",
+  "Hydration check! Keep your mind sharp during timed drills 💧",
+  "Spaced repetition turns tough Physics & Chemistry formulas into instinct ✨",
+  "Every Verbal, Quantitative & Perceptual drill counts toward your percentile! 🎯",
+  "Be patient with tricky Inductive patterns—repetition trains your eye! 🔬",
+  "Organic chemistry & Biology concepts are locking in! 🧬"
+];
+
 interface MascotBuddyProps {
   compact?: boolean;
   messageOverride?: string;
 }
 
 export const MascotBuddy: React.FC<MascotBuddyProps> = ({ compact = false, messageOverride }) => {
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const quotes = currentTrack === 'NMAT' ? NMAT_QUOTES : NDLE_QUOTES;
   const [quoteIndex, setQuoteIndex] = useState(0);
   const [isWinking, setIsWinking] = useState(false);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setQuoteIndex(prev => (prev + 1) % ENCOURAGING_QUOTES.length);
+      setQuoteIndex(prev => (prev + 1) % quotes.length);
     }, 12000);
     return () => clearInterval(interval);
-  }, []);
+  }, [quotes.length]);
 
   const handleClick = () => {
     setIsWinking(true);
     setTimeout(() => setIsWinking(false), 800);
-    setQuoteIndex(prev => (prev + 1) % ENCOURAGING_QUOTES.length);
+    setQuoteIndex(prev => (prev + 1) % quotes.length);
   };
 
-  const message = messageOverride || ENCOURAGING_QUOTES[quoteIndex];
+  const message = messageOverride || quotes[quoteIndex % quotes.length];
 
   if (compact) {
     return (

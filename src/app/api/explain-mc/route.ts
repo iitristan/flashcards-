@@ -118,6 +118,8 @@ export async function POST(req: NextRequest) {
       correctAnswer,
       allOptions = [],
       rationale = '',
+      track = 'NDLE',
+      subject = '',
       apiKey: clientApiKey
     } = body;
 
@@ -172,7 +174,48 @@ export async function POST(req: NextRequest) {
     const genAI = new GoogleGenerativeAI(apiKey);
     const isStudentCorrect = Boolean(userAnswer && userAnswer.trim().toLowerCase() === correctAnswer.trim().toLowerCase());
 
-    const prompt = `You are a clinical dietetics and medical nutrition therapy board exam review authority and biomedical educator.
+    const isNmat = track === 'NMAT';
+    const prompt = isNmat
+      ? `You are a CEM National Medical Admission Test (NMAT) specialist educator covering Aptitude (Verbal, Inductive Reasoning, Quantitative, Perceptual Acuity) and Special Areas (Biology, Physics, Social Science, Chemistry).
+Provide a direct, factual, step-by-step academic breakdown for this NMAT flashcard question${subject ? ` (Subject: ${subject})` : ''}.
+
+Question: "${question}"
+Available Options: ${JSON.stringify(allOptions)}
+Student Chose: "${userAnswer || 'Not answered'}"
+Correct Answer: "${correctAnswer}"
+Student Result: ${isStudentCorrect ? 'CORRECT' : 'INCORRECT'}
+Card Pre-existing Rationale: "${rationale || 'None provided. You MUST act as the primary subject expert and synthesize the complete, precise explanation yourself.'}"
+
+CRITICAL INSTRUCTIONS ON TONE & DEPTH:
+- ZERO GENERIC META-FILLER: Never write vague textbook boilerplate or assume this is a nutrition/dietetics exam. Stay focused on the true NMAT discipline (${subject || 'relevant NMAT subtest'}).
+- BE SPECIFIC & CONCRETE: For Quantitative/Physics items, show exact equations, laws, unit conversions, and step-by-step calculation. For Inductive/Perceptual/Verbal items, state the exact logical rule, symmetry/rotation, or semantic analogy. For Biology/Chemistry/Social Science, state the exact pathway, reaction, or sociological/psychological theory.
+
+SECTION GUIDELINES:
+- "searchOverview": A crisp 1-2 sentence direct, punchy answer explaining the core concept and why "${correctAnswer}" is the exact solution.
+- "whyRight": Step-by-step scientific, mathematical, or logical derivation showing why "${correctAnswer}" is correct.
+- "whyWrongChoices": Concrete breakdown of why the alternative options are incorrect.
+- "keyDifference": 1 concise takeaway rule, formula, or pattern to spot similar NMAT items quickly.
+
+SOURCES:
+Provide 2-3 real, specific academic sources (textbooks, OpenStax, Khan Academy, IUPAC/NIST, CEM NMAT concepts) relevant to this topic.
+For EACH source, provide:
+- "title": Full citation (author/source title).
+- "relevance": The specific factual takeaway from this source.
+- "pmid": Numeric PubMed ID if applicable (or empty string).
+- "doi": DOI if known (or empty string).
+- "url": Direct non-paywalled link if known (or empty string).
+
+Return strictly valid JSON matching this schema:
+{
+  "searchOverview": "string",
+  "whyRight": "string",
+  "whyWrongChoices": "string",
+  "keyDifference": "string",
+  "sources": [
+    { "title": "string", "relevance": "string", "pmid": "string", "doi": "string", "url": "string" }
+  ]
+}`
+      : `You are a clinical dietetics and medical nutrition therapy board exam review authority and biomedical educator.
 Provide a direct, factual, evidence-based breakdown for this flashcard question.
 
 Question: "${question}"

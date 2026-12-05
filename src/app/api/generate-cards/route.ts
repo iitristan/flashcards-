@@ -8,6 +8,7 @@ const requestSchema = z.object({
   rawText: z.string().optional(),
   fileContent: z.string().optional(),
   count: z.number().int().min(1).max(30).optional(),
+  track: z.enum(["NDLE", "NMAT"]).optional(),
   apiKey: z.string().optional(),
 });
 
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
         payload = {
           fileContent,
           count: Number(formData.get("count") ?? 10),
+          track: formData.get("track")?.toString() === "NMAT" ? "NMAT" : "NDLE",
           apiKey: formData.get("apiKey")?.toString(),
         };
       } else {
@@ -63,6 +65,7 @@ export async function POST(request: Request) {
           rawText: formData.get("rawText")?.toString(),
           fileContent: formData.get("fileContent")?.toString(),
           count: Number(formData.get("count") ?? 10),
+          track: formData.get("track")?.toString() === "NMAT" ? "NMAT" : "NDLE",
           apiKey: formData.get("apiKey")?.toString(),
         });
       }

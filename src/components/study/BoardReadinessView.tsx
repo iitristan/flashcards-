@@ -464,7 +464,7 @@ export const BoardReadinessView: React.FC<BoardReadinessViewProps> = ({
             <div className="flex items-center gap-2">
               <Target className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
               <span className="text-[11px] text-[var(--text-muted)]">
-                <strong>NMAT Target:</strong> Aim for <strong>90+ Percentile</strong> across Part 1 (General Aptitude) and Part 2 (Special Areas).
+                <strong>NMAT Target:</strong> Aim for <strong>{nmatReport.targetPercentile}+ Percentile</strong> across Part 1 (General Aptitude) and Part 2 (Special Areas).
               </span>
             </div>
           </div>

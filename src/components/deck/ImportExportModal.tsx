@@ -276,7 +276,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     });
 
     importService
-      .previewFile(pendingItem.file)
+      .previewFile(pendingItem.file, isNmat ? 'NMAT' : 'NDLE')
       .then((preview) => {
         if (!isMounted) return;
         setQueuedFiles((prev) =>
@@ -307,7 +307,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [queuedFiles]);
+  }, [queuedFiles, isNmat]);
 
   const handleRemoveQueueItem = (id: string) => {
     setQueuedFiles((prev) => prev.filter((item) => item.id !== id));
@@ -357,7 +357,8 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
       try {
         const res = await importService.importFile(current.file, {
           title: current.deckTitle,
-          category: current.category as DeckCategory,
+          category: current.category,
+          track: isNmat ? 'NMAT' : 'NDLE',
           onProgress: (p) => {
             setQueuedFiles((prev) =>
               prev.map((it) =>
@@ -932,12 +933,18 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
 
       // 2. Gather localStorage configurations
       let groupFilters = null;
+      let nmatGroupFilters = null;
+      let cbleExamHistory = null;
       let userPrefs = null;
       let activeSession = null;
       if (typeof window !== 'undefined') {
         try {
           const rawFilters = localStorage.getItem('nutriboard_card_group_filters_v1');
           if (rawFilters) groupFilters = JSON.parse(rawFilters);
+          const rawNmatFilters = localStorage.getItem('nutriboard_nmat_group_filters_v1');
+          if (rawNmatFilters) nmatGroupFilters = JSON.parse(rawNmatFilters);
+          const rawExamHist = localStorage.getItem('cble_exam_history');
+          if (rawExamHist) cbleExamHistory = JSON.parse(rawExamHist);
           const rawPrefs = localStorage.getItem('nutrianki_prefs_v1');
           if (rawPrefs) userPrefs = JSON.parse(rawPrefs);
           const rawSess = localStorage.getItem('nutrianki_active_session_v1');
@@ -973,6 +980,8 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
           reviewLogs: allLogs,
           playlists: allPlaylists,
           cardGroupFilters: groupFilters,
+          nmatGroupFilters,
+          cbleExamHistory,
           analyticsAndGraphs: analytics,
           userPreferences: userPrefs || useNutriStore.getState().preferences,
           activeSessionCheckpoint: activeSession || useNutriStore.getState().activeSession,
@@ -1019,6 +1028,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = ({
   icon TEXT DEFAULT '🥑',
   color TEXT DEFAULT '#7FA98B',
   tags JSONB DEFAULT '[]'::jsonb,
+  track TEXT DEFAULT 'NDLE',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -1033,6 +1043,9 @@ CREATE TABLE IF NOT EXISTS public.flashcards (
   options JSONB DEFAULT '[]'::jsonb,
   tags JSONB DEFAULT '[]'::jsonb,
   ndle_subject TEXT DEFAULT NULL,
+  nmat_subject TEXT DEFAULT NULL,
+  practice_area_id TEXT DEFAULT NULL,
+  unassigned BOOLEAN DEFAULT FALSE,
   difficulty TEXT,
   leitner_box INT DEFAULT 1,
   user_notes TEXT DEFAULT '',
@@ -1050,6 +1063,7 @@ CREATE TABLE IF NOT EXISTS public.playlists (
   deck_ids JSONB DEFAULT '[]'::jsonb,
   color TEXT DEFAULT '#7FA98B',
   icon TEXT DEFAULT '🎵',
+  track TEXT DEFAULT 'NDLE',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -1211,8 +1225,9 @@ CREATE POLICY "Allow all access to cble_question_reframes" ON public.cble_questi
         ];
 
         for (const deck of allDecks) {
+          const deckTrack = deck.track || (isNmatDeck(deck) ? 'NMAT' : 'NDLE');
           sqlChunks.push(
-            `INSERT INTO public.decks (id, title, description, category, icon, color, tags, updated_at) VALUES (${escapeSql(deck.id)}, ${escapeSql(deck.title)}, ${escapeSql(deck.description)}, ${escapeSql(deck.category)}, ${escapeSql(deck.icon)}, ${escapeSql(deck.color)}, ${escapeSql(deck.tags)}, NOW()) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, category = EXCLUDED.category, updated_at = NOW();`
+            `INSERT INTO public.decks (id, title, description, category, icon, color, tags, track, updated_at) VALUES (${escapeSql(deck.id)}, ${escapeSql(deck.title)}, ${escapeSql(deck.description)}, ${escapeSql(deck.category)}, ${escapeSql(deck.icon)}, ${escapeSql(deck.color)}, ${escapeSql(deck.tags)}, ${escapeSql(deckTrack)}, NOW()) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, category = EXCLUDED.category, track = EXCLUDED.track, updated_at = NOW();`
           );
         }
 
@@ -1220,7 +1235,7 @@ CREATE POLICY "Allow all access to cble_question_reframes" ON public.cble_questi
         for (const deck of allDecks) {
           for (const c of deck.cards || []) {
             sqlChunks.push(
-              `INSERT INTO public.flashcards (id, deck_id, front, back, rationale, options, tags, ndle_subject, difficulty, leitner_box, user_notes, sm2, last_reviewed_at, updated_at) VALUES (${escapeSql(c.id)}, ${escapeSql(deck.id)}, ${escapeSql(c.front)}, ${escapeSql(c.back)}, ${escapeSql(c.rationale)}, ${escapeSql(c.options || [])}, ${escapeSql(c.tags || [])}, ${escapeSql(c.ndleSubject || null)}, ${escapeSql(c.difficulty || 'medium')}, ${c.leitnerBox || 1}, ${escapeSql(c.userNotes || '')}, ${escapeSql(c.sm2 || { interval: 0, easeFactor: 2.5, repetitions: 0, dueDate: new Date().toISOString() })}, ${escapeSql(c.lastReviewedAt || null)}, NOW()) ON CONFLICT (id) DO UPDATE SET front = EXCLUDED.front, back = EXCLUDED.back, rationale = EXCLUDED.rationale, options = EXCLUDED.options, tags = EXCLUDED.tags, ndle_subject = EXCLUDED.ndle_subject, difficulty = EXCLUDED.difficulty, leitner_box = EXCLUDED.leitner_box, sm2 = EXCLUDED.sm2, updated_at = NOW();`
+              `INSERT INTO public.flashcards (id, deck_id, front, back, rationale, options, tags, ndle_subject, nmat_subject, practice_area_id, unassigned, difficulty, leitner_box, user_notes, sm2, last_reviewed_at, updated_at) VALUES (${escapeSql(c.id)}, ${escapeSql(deck.id)}, ${escapeSql(c.front)}, ${escapeSql(c.back)}, ${escapeSql(c.rationale)}, ${escapeSql(c.options || [])}, ${escapeSql(c.tags || [])}, ${escapeSql(c.ndleSubject || null)}, ${escapeSql(c.nmatSubject || null)}, ${escapeSql(c.practiceAreaId || null)}, ${Boolean(c.unassigned)}, ${escapeSql(c.difficulty || 'medium')}, ${c.leitnerBox || 1}, ${escapeSql(c.userNotes || '')}, ${escapeSql(c.sm2 || { interval: 0, easeFactor: 2.5, repetitions: 0, dueDate: new Date().toISOString() })}, ${escapeSql(c.lastReviewedAt || null)}, NOW()) ON CONFLICT (id) DO UPDATE SET front = EXCLUDED.front, back = EXCLUDED.back, rationale = EXCLUDED.rationale, options = EXCLUDED.options, tags = EXCLUDED.tags, ndle_subject = EXCLUDED.ndle_subject, nmat_subject = EXCLUDED.nmat_subject, practice_area_id = EXCLUDED.practice_area_id, unassigned = EXCLUDED.unassigned, difficulty = EXCLUDED.difficulty, leitner_box = EXCLUDED.leitner_box, sm2 = EXCLUDED.sm2, updated_at = NOW();`
             );
           }
         }
@@ -1244,7 +1259,7 @@ CREATE POLICY "Allow all access to cble_question_reframes" ON public.cble_questi
           sqlChunks.push('\n-- 4. PLAYLISTS');
           for (const pl of allPlaylists) {
             sqlChunks.push(
-              `INSERT INTO public.playlists (id, title, description, deck_ids, color, icon, updated_at) VALUES (${escapeSql(pl.id)}, ${escapeSql(pl.title)}, ${escapeSql(pl.description || '')}, ${escapeSql(pl.deckIds || [])}, ${escapeSql(pl.color || '#7FA98B')}, ${escapeSql(pl.icon || '🎵')}, NOW()) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, deck_ids = EXCLUDED.deck_ids, updated_at = NOW();`
+              `INSERT INTO public.playlists (id, title, description, deck_ids, color, icon, track, updated_at) VALUES (${escapeSql(pl.id)}, ${escapeSql(pl.title)}, ${escapeSql(pl.description || '')}, ${escapeSql(pl.deckIds || [])}, ${escapeSql(pl.color || '#7FA98B')}, ${escapeSql(pl.icon || '🎵')}, ${escapeSql(pl.track || 'NDLE')}, NOW()) ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, deck_ids = EXCLUDED.deck_ids, track = EXCLUDED.track, updated_at = NOW();`
             );
           }
         }

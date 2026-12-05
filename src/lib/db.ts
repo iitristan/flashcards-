@@ -1,6 +1,36 @@
 import pg from 'pg';
 
 let pool: pg.Pool | null = null;
+let trackColumnsPromise: Promise<void> | null = null;
+
+/**
+ * Ensures NMAT/NDLE track isolation and card classification columns exist on existing databases.
+ * Runs once per cold start safely using IF NOT EXISTS.
+ */
+export async function ensureTrackSchemaColumns(): Promise<void> {
+  const p = getDbPool();
+  if (!p) return;
+  if (!trackColumnsPromise) {
+    trackColumnsPromise = (async () => {
+      try {
+        await p.query(`
+          ALTER TABLE IF EXISTS public.decks ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
+          ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS ndle_subject TEXT DEFAULT NULL;
+          ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS nmat_subject TEXT DEFAULT NULL;
+          ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS practice_area_id TEXT DEFAULT NULL;
+          ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS unassigned BOOLEAN DEFAULT FALSE;
+          ALTER TABLE IF EXISTS public.playlists ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
+          ALTER TABLE IF EXISTS public.cble_exam_results ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
+          ALTER TABLE IF EXISTS public.cble_questions ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
+        `);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('[PostgreSQL Schema Migration Warning]:', msg);
+      }
+    })();
+  }
+  await trackColumnsPromise;
+}
 
 /**
  * Parses DATABASE_URL safely, correctly handling unencoded '@' characters

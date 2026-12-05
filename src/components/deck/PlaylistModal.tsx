@@ -11,6 +11,8 @@ import {
   Search
 } from 'lucide-react';
 import { Deck, DeckPlaylist } from '@/types';
+import { isNmatDeck } from '@/types/nmat';
+import { useNutriStore } from '@/lib/store/useNutriStore';
 import { toast } from 'sonner';
 
 interface PlaylistModalProps {
@@ -40,6 +42,12 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
   onUpdate,
   onClose
 }) => {
+  const currentTrack = useNutriStore((s) => s.currentTrack);
+  const trackDecks = React.useMemo(
+    () => decks.filter((d) => isNmatDeck(d) === (currentTrack === 'NMAT')),
+    [decks, currentTrack]
+  );
+
   const [title, setTitle] = useState(initialPlaylist?.title || '');
   const [description, setDescription] = useState(initialPlaylist?.description || '');
   const [color, setColor] = useState(initialPlaylist?.color || PLAYLIST_COLORS[0]);
@@ -57,19 +65,19 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
   };
 
   const selectAll = () => {
-    setSelectedDeckIds(decks.map(d => d.id));
+    setSelectedDeckIds(trackDecks.map(d => d.id));
   };
 
   const deselectAll = () => {
     setSelectedDeckIds([]);
   };
 
-  const filteredDecks = decks.filter(d => 
+  const filteredDecks = trackDecks.filter(d => 
     d.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
     d.category.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const totalSelectedCards = decks
+  const totalSelectedCards = trackDecks
     .filter(d => selectedDeckIds.includes(d.id))
     .reduce((sum, d) => sum + (d.cards?.length || 0), 0);
 
@@ -86,12 +94,14 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
 
     setIsSubmitting(true);
     try {
+      const playlistTrack = initialPlaylist?.track || currentTrack;
       if (initialPlaylist && onUpdate) {
         await onUpdate(initialPlaylist.id, {
           title: title.trim(),
           description: description.trim(),
           color,
           icon,
+          track: playlistTrack,
           deckIds: selectedDeckIds
         });
         toast.success('Playlist updated successfully!');
@@ -101,6 +111,7 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
           description: description.trim(),
           color,
           icon,
+          track: playlistTrack,
           deckIds: selectedDeckIds
         });
         toast.success(`Created playlist "${title.trim()}" with ${totalSelectedCards} cards! 🎧`);
@@ -227,7 +238,7 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <label className="block text-xs font-bold text-[var(--text-main)] uppercase tracking-wider">
-                  Select Decks ({selectedDeckIds.length} of {decks.length} selected)
+                  Select Decks ({selectedDeckIds.length} of {trackDecks.length} selected)
                 </label>
                 <span className="text-[11px] font-semibold text-[var(--primary)]">
                   Total: {totalSelectedCards} flashcards in this playlist

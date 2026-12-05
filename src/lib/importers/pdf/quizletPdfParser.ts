@@ -28,8 +28,8 @@ function cleanOptionText(text: string): string {
  */
 export function parseQuizletExamText(
   rawText: string,
-  defaultCategory: DeckCategory = 'Food Service Systems'
-): { title: string; category: DeckCategory; cards: Partial<Flashcard>[] } {
+  defaultCategory: DeckCategory | string = 'Food Service Systems'
+): { title: string; category: DeckCategory | string; cards: Partial<Flashcard>[] } {
   const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
   // Detect title from header e.g. "Food Service - NDLE 2021 Exam"
@@ -163,7 +163,7 @@ export function parseQuizletExamText(
  */
 export function createDeckFromQuizletItems(
   title: string,
-  category: DeckCategory,
+  category: DeckCategory | string,
   cards: Partial<Flashcard>[]
 ): Deck {
   const now = new Date().toISOString();

@@ -144,6 +144,7 @@ export interface DeckPlaylist {
   deckIds: string[];
   color: string;
   icon: string;
+  track?: ExamTrack;
   createdAt: string;
   updatedAt: string;
 }
@@ -556,6 +557,7 @@ export interface StudyLogEntry {
 export interface UserPreferences {
   theme: ThemeType;
   examTrack?: ExamTrack;
+  nmatTargetPercentile?: number;
   sparkleStyle?: SparkleStyle;
   cardDesign?: CardDesign;
   timerDuration: number; // 0 = off, 10, 15, 20, 25, 30

@@ -2,8 +2,8 @@
 
 import React from 'react';
 import { motion } from 'framer-motion';
-import { X, Palette, Volume2, VolumeX, Clock, RotateCcw, Sparkles, GraduationCap, Stethoscope } from 'lucide-react';
-import { ThemeType, UserPreferences, CardDesign, ExamTrack } from '@/types';
+import { X, Palette, Volume2, VolumeX, Clock, RotateCcw, Sparkles, GraduationCap } from 'lucide-react';
+import { ThemeType, UserPreferences, CardDesign } from '@/types';
 import { soundEffects } from '@/lib/soundEffects';
 import { toast } from 'sonner';
 
@@ -317,6 +317,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
+          {/* NMAT Target Percentile */}
+          <div className="space-y-2 p-3.5 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-color)]">
+            <div className="flex justify-between text-xs font-bold text-[var(--text-main)]">
+              <span>Target NMAT Percentile</span>
+              <span className="text-sky-600 dark:text-sky-400">{preferences.nmatTargetPercentile ?? 90}th+ Percentile</span>
+            </div>
+            <input
+              type="range"
+              min={70}
+              max={99}
+              step={1}
+              value={preferences.nmatTargetPercentile ?? 90}
+              onChange={(e) => onUpdatePreferences({ nmatTargetPercentile: Number(e.target.value) })}
+              className="w-full accent-sky-600"
+            />
+            <p className="text-[10px] text-[var(--text-muted)]">
+              Sets your target benchmark on the NMAT Readiness dashboard (default: 90th percentile).
+            </p>
+          </div>
+
           {/* Gemini AI Key Setting */}
           <div className="space-y-1.5 p-4 rounded-2xl bg-[var(--bg-surface-subtle)] border border-[var(--border-color)]">
             <div className="flex items-center justify-between text-xs font-bold text-[var(--text-main)]">
@@ -334,7 +354,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)] outline-none focus:border-[var(--primary)] font-mono"
             />
             <p className="text-[10px] text-[var(--text-muted)]">
-              Powers deep comparative clinical breakdowns and medical rationale analysis.
+              Powers live step-by-step rationales for NDLE clinical cases and NMAT science &amp; aptitude items.
             </p>
           </div>
 

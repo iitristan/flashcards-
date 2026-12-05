@@ -81,6 +81,9 @@ export class SyncService {
           options: Array.isArray(raw.options) ? raw.options : undefined,
           tags: Array.isArray(raw.tags) ? raw.tags : [],
           ndleSubject: raw.ndle_subject || undefined,
+          nmatSubject: raw.nmat_subject || undefined,
+          practiceAreaId: raw.practice_area_id || undefined,
+          unassigned: raw.unassigned === true ? true : undefined,
           difficulty: raw.difficulty || undefined,
           leitnerBox: raw.leitner_box || 1,
           userNotes: raw.user_notes || '',
@@ -114,15 +117,16 @@ export class SyncService {
 
     const finalDecks: Deck[] = allRawDecks.map((raw: any) => {
       const cards = cardsByDeck.get(raw.id) || [];
+      const resolvedTrack = (raw.track || (Array.isArray(raw.tags) && raw.tags.includes('track:nmat') ? 'NMAT' : 'NDLE')) as any;
       return {
         id: raw.id,
         title: raw.title,
         description: raw.description || '',
-        category: raw.category || 'Clinical Nutrition',
-        icon: raw.icon || '🥑',
+        category: raw.category || (resolvedTrack === 'NMAT' ? 'Verbal' : 'Clinical Nutrition'),
+        icon: raw.icon || (resolvedTrack === 'NMAT' ? 'Calculator' : '🥑'),
         color: raw.color || '#7FA98B',
         tags: Array.isArray(raw.tags) ? raw.tags : [],
-        track: (raw.track || (Array.isArray(raw.tags) && raw.tags.includes('track:nmat') ? 'NMAT' : 'NDLE')) as any,
+        track: resolvedTrack,
         cards,
         stats: computeDeckStats(cards),
         createdAt: raw.created_at,
@@ -296,6 +300,9 @@ export class SyncService {
           options: Array.isArray(raw.options) ? raw.options : undefined,
           tags: Array.isArray(raw.tags) ? raw.tags : [],
           ndleSubject: raw.ndle_subject || undefined,
+          nmatSubject: raw.nmat_subject || undefined,
+          practiceAreaId: raw.practice_area_id || undefined,
+          unassigned: raw.unassigned === true ? true : undefined,
           difficulty: raw.difficulty || undefined,
           leitnerBox: raw.leitner_box || 1,
           userNotes: raw.user_notes || '',
@@ -323,15 +330,16 @@ export class SyncService {
             ? 'No flashcards added to this deck yet.'
             : raw.description || '';
 
+        const resolvedTrack = (raw.track || (Array.isArray(raw.tags) && raw.tags.includes('track:nmat') ? 'NMAT' : 'NDLE')) as any;
         return {
           id: raw.id,
           title: raw.title,
           description: cleanDescription,
-          category: raw.category || 'Clinical Nutrition',
-          icon: raw.icon || '🥑',
+          category: raw.category || (resolvedTrack === 'NMAT' ? 'Verbal' : 'Clinical Nutrition'),
+          icon: raw.icon || (resolvedTrack === 'NMAT' ? 'Calculator' : '🥑'),
           color: raw.color || '#7FA98B',
           tags: Array.isArray(raw.tags) ? raw.tags : [],
-          track: (raw.track || (Array.isArray(raw.tags) && raw.tags.includes('track:nmat') ? 'NMAT' : 'NDLE')) as any,
+          track: resolvedTrack,
           cards,
           stats: computeDeckStats(cards),
           createdAt: raw.created_at,
@@ -347,6 +355,7 @@ export class SyncService {
         deckIds: Array.isArray(raw.deck_ids) ? raw.deck_ids : [],
         color: raw.color || '#7FA98B',
         icon: raw.icon || '🎵',
+        track: raw.track || undefined,
         createdAt: raw.created_at,
         updatedAt: raw.updated_at,
       }));

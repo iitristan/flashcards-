@@ -6,7 +6,7 @@ import { ExtractedArchive } from './ankiArchive';
 /**
  * Infer category from deck name or tags
  */
-export function inferCategoryFromName(name: string, defaultCategory: DeckCategory = 'General Dietetics'): DeckCategory {
+export function inferCategoryFromName(name: string, defaultCategory: DeckCategory | string = 'General Dietetics'): DeckCategory | string {
   const lower = name.toLowerCase();
   if (
     lower.includes('ffss') ||
@@ -47,7 +47,7 @@ export function inferCategoryFromName(name: string, defaultCategory: DeckCategor
 /**
  * Choose theme color based on category
  */
-function getCategoryColor(category: DeckCategory): string {
+function getCategoryColor(category: DeckCategory | string): string {
   switch (category) {
     case 'Clinical Nutrition': return '#7FA98B'; // Matcha Green
     case 'Nutritional Biochemistry': return '#FF9A76'; // Peach
@@ -61,7 +61,7 @@ function getCategoryColor(category: DeckCategory): string {
 /**
  * Choose icon based on category
  */
-function getCategoryIcon(category: DeckCategory): string {
+function getCategoryIcon(category: DeckCategory | string): string {
   switch (category) {
     case 'Clinical Nutrition': return 'Stethoscope';
     case 'Nutritional Biochemistry': return 'Sparkles';

@@ -16,7 +16,7 @@ export interface ParsedHtmlExamItem {
 export interface HtmlExamParseResult {
   title: string;
   description: string;
-  category: DeckCategory;
+  category: DeckCategory | string;
   cards: Partial<Flashcard>[];
   totalQuestions: number;
 }
@@ -236,7 +236,7 @@ function parseQuestionsFromDom(htmlText: string): ParsedHtmlExamItem[] {
 export function parseHtmlExamText(
   htmlText: string,
   fallbackTitle: string = 'Interactive Exam Deck',
-  defaultCategory: DeckCategory = 'General Dietetics'
+  defaultCategory: DeckCategory | string = 'General Dietetics'
 ): HtmlExamParseResult {
   // 1. Extract Title
   let title = fallbackTitle;
@@ -406,7 +406,7 @@ export function parseHtmlExamText(
  */
 export function createDeckFromHtmlExam(
   title: string,
-  category: DeckCategory,
+  category: DeckCategory | string,
   description: string,
   rawCards: Partial<Flashcard>[]
 ): Deck {

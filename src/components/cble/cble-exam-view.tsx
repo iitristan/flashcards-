@@ -351,6 +351,7 @@ export function CBLEExamView({ initialQuestions, initialItemCount = 100 }: CBLEE
     try {
       const historyItem = {
         id: `cble-local-${Date.now()}`,
+        track: "NDLE",
         examineeName: DEFAULT_EXAMINEE.name,
         examinationName: DEFAULT_EXAMINEE.examinationName,
         subject: DEFAULT_EXAMINEE.subject,

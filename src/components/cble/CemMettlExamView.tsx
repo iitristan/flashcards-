@@ -24,13 +24,16 @@ import {
   Award,
   ChevronDown
 } from 'lucide-react';
-import { CBLEQuestion } from '@/data/cble-mock-data';
+import { CBLEQuestion, DEFAULT_EXAMINEE } from '@/data/cble-mock-data';
 import { DEFAULT_NMAT_EXAMINEE, MOCK_NMAT_QUESTIONS } from '@/data/nmat-mock-data';
+import { inferNmatSubjectFromText, isNmatSubjectName } from '@/types/nmat';
+import { saveCBLEExamResult } from '@/actions/cble';
 import { CalculatorModal } from '@/components/cble/calculator-modal';
 
 interface CemMettlExamViewProps {
   initialQuestions?: CBLEQuestion[];
   initialItemCount?: number;
+  examTrack?: 'NDLE' | 'NMAT';
   testTitle?: string;
   onExit?: () => void;
 }
@@ -38,7 +41,8 @@ interface CemMettlExamViewProps {
 export function CemMettlExamView({
   initialQuestions,
   initialItemCount = 100,
-  testTitle = "Sample Test-copy / NMAT Mock Examination",
+  examTrack = 'NMAT',
+  testTitle = "CEM NMAT Mock Examination",
   onExit
 }: CemMettlExamViewProps) {
   const [questions, setQuestions] = useState<CBLEQuestion[]>(() => {
@@ -50,8 +54,11 @@ export function CemMettlExamView({
   const [userAnswers, setUserAnswers] = useState<Record<number, "A" | "B" | "C" | "D">>({});
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<number>>(new Set());
 
-  // Timers: Section Time & Total Test Time
-  const [totalTestTimeSeconds, setTotalTestTimeSeconds] = useState(4 * 3600); // 4 hours
+  // Timers: Section Time & Total Test Time (120 mins for <=100 items, 240 mins for 200 items)
+  const [totalTestTimeSeconds, setTotalTestTimeSeconds] = useState(() => {
+    const is200 = initialItemCount === 200 || (initialQuestions && initialQuestions.length > 100);
+    return (is200 ? 240 : 120) * 60;
+  });
   const [sectionTimeSeconds, setSectionTimeSeconds] = useState(0); // Section timer counts up or counts down
   const [lastSavedSecondsAgo, setLastSavedSecondsAgo] = useState(12);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
@@ -62,6 +69,7 @@ export function CemMettlExamView({
   const [showPalette, setShowPalette] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [showResults, setShowResults] = useState(false);
+  const [hasSavedResult, setHasSavedResult] = useState(false);
   const [showInstructionsModal, setShowInstructionsModal] = useState(false);
 
   const currentQ = questions[currentIndex] || questions[0];
@@ -149,6 +157,80 @@ export function CemMettlExamView({
       setCurrentIndex((prev) => prev - 1);
     }
   };
+
+  const handleSubmitExam = useCallback(async () => {
+    setShowSubmitModal(false);
+    setShowResults(true);
+
+    if (hasSavedResult) return;
+    setHasSavedResult(true);
+
+    const categoryBreakdown: Record<string, { total: number; correct: number }> = {};
+    let correctCount = 0;
+    questions.forEach((q, idx) => {
+      const cat =
+        examTrack === 'NMAT'
+          ? (isNmatSubjectName(q.category)
+              ? q.category
+              : isNmatSubjectName(q.subject)
+                ? q.subject
+                : inferNmatSubjectFromText(`${q.subject || ''} ${q.category || ''} ${q.question || ''}`, 'Verbal'))
+          : (q.category || q.subject || 'General Nutrition');
+      if (!categoryBreakdown[cat]) {
+        categoryBreakdown[cat] = { total: 0, correct: 0 };
+      }
+      categoryBreakdown[cat].total += 1;
+      if (userAnswers[idx] === q.correctAnswer) {
+        correctCount += 1;
+        categoryBreakdown[cat].correct += 1;
+      }
+    });
+
+    const total = questions.length || 1;
+    const scorePercentage = Math.round((correctCount / total) * 100);
+    const percentile = Math.min(99, Math.max(10, Math.round(scorePercentage * 0.95 + 5)));
+    const isPassed = examTrack === 'NMAT' ? percentile >= 90 : scorePercentage >= 80;
+    const examineeName = examTrack === 'NMAT' ? DEFAULT_NMAT_EXAMINEE.name : DEFAULT_EXAMINEE.name;
+    const examinationName = testTitle || (examTrack === 'NMAT' ? DEFAULT_NMAT_EXAMINEE.testTitle : DEFAULT_EXAMINEE.examinationName);
+    const examSubject = examTrack === 'NMAT' ? 'NMAT MIXED SUBTESTS' : DEFAULT_EXAMINEE.subject;
+
+    try {
+      const historyItem = {
+        id: `${examTrack.toLowerCase()}-local-${Date.now()}`,
+        track: examTrack,
+        examineeName,
+        examinationName,
+        subject: examSubject,
+        totalQuestions: total,
+        correctCount,
+        scorePercentage,
+        percentile,
+        isPassed,
+        timeSpentSeconds: sectionTimeSeconds,
+        categoryBreakdown,
+        completedAt: new Date().toISOString(),
+      };
+      const existingHistory = JSON.parse(localStorage.getItem('cble_exam_history') || '[]');
+      existingHistory.unshift(historyItem);
+      localStorage.setItem('cble_exam_history', JSON.stringify(existingHistory.slice(0, 30)));
+    } catch {
+      // ignore storage errors
+    }
+
+    await saveCBLEExamResult({
+      examineeName,
+      examinationName,
+      subject: examSubject,
+      track: examTrack,
+      totalQuestions: total,
+      correctCount,
+      scorePercentage,
+      isPassed,
+      timeSpentSeconds: sectionTimeSeconds,
+      userAnswers,
+      categoryBreakdown,
+    }).catch(() => null);
+  }, [hasSavedResult, questions, examTrack, userAnswers, testTitle, sectionTimeSeconds]);
 
   // Calculate results
   const scoreResults = useMemo(() => {
@@ -677,10 +759,7 @@ export function CemMettlExamView({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setShowSubmitModal(false);
-                  setShowResults(true);
-                }}
+                onClick={handleSubmitExam}
                 className="px-5 py-2 rounded-lg bg-[#0b63c5] hover:bg-[#095594] text-white text-xs font-bold shadow-xs cursor-pointer active:scale-95"
               >
                 Submit & View Score

@@ -8,6 +8,8 @@ interface GradeRequestBody {
   targetAnswer: string;
   userAnswer: string;
   rationale?: string;
+  track?: 'NDLE' | 'NMAT';
+  subject?: string;
   apiKey?: string;
 }
 
@@ -71,8 +73,8 @@ function evaluateHeuristics(userAnswer: string, targetAnswer: string, rationale:
     return {
       verdict: 'correct',
       score: 90,
-      feedback: 'Great job! Your answer captures the core clinical concept.',
-      rationale: rationale || 'Concept matches board exam criteria.',
+      feedback: 'Great job! Your answer captures the core concept.',
+      rationale: rationale || 'Concept matches exam criteria.',
       suggestedAnswer: targetAnswer
     };
   } else if (matchRatio >= 0.35) {
@@ -88,7 +90,7 @@ function evaluateHeuristics(userAnswer: string, targetAnswer: string, rationale:
       verdict: 'incorrect',
       score: 20,
       feedback: 'Not quite. Take a moment to review the key concept below.',
-      rationale: rationale || 'Review the correct answer and clinical rationale.',
+      rationale: rationale || 'Review the correct answer and detailed rationale.',
       suggestedAnswer: targetAnswer
     };
   }
@@ -97,7 +99,15 @@ function evaluateHeuristics(userAnswer: string, targetAnswer: string, rationale:
 export async function POST(req: NextRequest) {
   try {
     const body: GradeRequestBody = await req.json();
-    const { question, targetAnswer, userAnswer, rationale = '', apiKey: clientApiKey } = body;
+    const {
+      question,
+      targetAnswer,
+      userAnswer,
+      rationale = '',
+      track = 'NDLE',
+      subject = '',
+      apiKey: clientApiKey
+    } = body;
 
     if (!question || !targetAnswer) {
       return NextResponse.json(
@@ -143,7 +153,26 @@ export async function POST(req: NextRequest) {
       'gemini-3.5-flash'
     ];
 
-    const prompt = `You are a strict yet encouraging Nutrition and Dietetics Board Exam reviewer professor.
+    const prompt = track === 'NMAT'
+      ? `You are a strict yet encouraging NMAT (National Medical Admission Test) reviewer professor covering Aptitude, Biology, Physics, Chemistry, and Social Science.
+Evaluate the student's answer against the target answer for this flashcard question${subject ? ` (Subject: ${subject})` : ''}.
+
+Question: "${question}"
+Target Key / Answer: "${targetAnswer}"
+Exam Rationale: "${rationale}"
+Student's Answer: "${userAnswer}"
+
+Grade the student's response semantically. Minor spelling variations, equivalent algebraic/numeric forms, standard scientific symbols/units (e.g., m/s^2, mol/L, pKa, ATP), or synonymous scientific phrasings should be accepted as 'correct'. If they understand the core concept or formula setup but missed key numbers, signs, or units, rate as 'partially_correct'. If completely inaccurate or irrelevant, rate as 'incorrect'.
+
+Return ONLY valid JSON matching this schema:
+{
+  "verdict": "correct" | "partially_correct" | "incorrect",
+  "score": number (0 to 100),
+  "feedback": "A concise 1-2 sentence warm, encouraging evaluation of the student's response",
+  "rationale": "Clear scientific, mathematical, or logical explanation why this is the answer",
+  "suggestedAnswer": "Clean, concise target answer"
+}`
+      : `You are a strict yet encouraging Nutrition and Dietetics Board Exam reviewer professor.
 Evaluate the student's answer against the target answer for this flashcard question.
 
 Question: "${question}"

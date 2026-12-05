@@ -16,6 +16,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { useNutriStore } from '@/lib/store/useNutriStore';
+import { isNmatDeck } from '@/types/nmat';
 
 interface RndCongratulationsBannerProps {
   onSwitchToNmat?: () => void;
@@ -45,8 +46,8 @@ export function RndCongratulationsBanner({ onSwitchToNmat, onStayInNdle }: RndCo
     if (onStayInNdle) onStayInNdle();
   };
 
-  const ndleDeckCount = decks.filter(d => d.track !== 'NMAT').length;
-  const nmatDeckCount = decks.filter(d => d.track === 'NMAT').length;
+  const ndleDeckCount = decks.filter(d => !isNmatDeck(d)).length;
+  const nmatDeckCount = decks.filter(d => isNmatDeck(d)).length;
 
   return (
     <AnimatePresence>

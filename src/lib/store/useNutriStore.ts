@@ -1583,7 +1583,11 @@ export const useNutriStore = create<NutriStore>((set, get) => ({
     }
 
     const allDecks = get().decks.length > 0 ? get().decks : await deckService.getDecks();
-    const includedDecks = allDecks.filter(d => playlist.deckIds.includes(d.id));
+    const activeTrackIsNmat = playlist.track ? playlist.track === 'NMAT' : get().currentTrack === 'NMAT';
+    const includedDecks = allDecks.filter(d => {
+      if (!playlist!.deckIds.includes(d.id)) return false;
+      return isNmatDeck(d) === activeTrackIsNmat;
+    });
 
     let aggregatedCards: Flashcard[] = [];
     includedDecks.forEach(d => {

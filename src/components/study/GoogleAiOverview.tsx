@@ -13,6 +13,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { MCExplanationResponse } from '@/types';
+import { useNutriStore } from '@/lib/store/useNutriStore';
 
 const GeminiIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
   <svg
@@ -66,6 +67,7 @@ export const GoogleAiOverview: React.FC<GoogleAiOverviewProps> = ({
   userAnswer,
   isCorrect
 }) => {
+  const currentTrack = useNutriStore((s) => s.currentTrack);
   const [isExpanded, setIsExpanded] = useState(true);
   const [elapsedMs, setElapsedMs] = useState(0);
 
@@ -109,7 +111,9 @@ export const GoogleAiOverview: React.FC<GoogleAiOverviewProps> = ({
               </div>
               <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1 mt-0.5 truncate">
                 <Search className="w-3 h-3 text-[var(--primary)] animate-pulse flex-shrink-0" />
-                <span className="truncate">Querying Gemini & Clinical Literature...</span>
+                <span className="truncate">
+                  {currentTrack === 'NMAT' ? 'Querying Gemini & Academic References...' : 'Querying Gemini & Clinical Literature...'}
+                </span>
               </span>
             </div>
           </div>
@@ -164,7 +168,7 @@ export const GoogleAiOverview: React.FC<GoogleAiOverviewProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Google Gemini encountered a brief load spike or rate limit. Rather than showing a generic placeholder, you can retry generating the full clinical breakdown directly.
+                  Google Gemini encountered a brief load spike or rate limit. Rather than showing a generic placeholder, you can retry generating the full {currentTrack === 'NMAT' ? 'step-by-step academic' : 'clinical'} breakdown directly.
                 </p>
               </div>
             </div>

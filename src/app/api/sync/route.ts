@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { query, queryOne, withTransaction, hasDatabaseUrl } from '@/lib/db';
+import { query, queryOne, withTransaction, hasDatabaseUrl, ensureTrackSchemaColumns } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    await ensureTrackSchemaColumns();
     const { searchParams } = new URL(req.url);
     const action = searchParams.get('action') || 'pullAll';
 
@@ -90,6 +91,7 @@ export async function GET(req: NextRequest) {
       const deckIds = decks.map((d: any) => d.id);
       const cards = await query(`
         SELECT id, deck_id, front, back, rationale, options, tags, ndle_subject,
+               nmat_subject, practice_area_id, unassigned,
                difficulty, leitner_box, user_notes, sm2, last_reviewed_at, created_at, updated_at
         FROM public.flashcards
         WHERE deck_id = ANY($1::text[])
@@ -167,6 +169,7 @@ export async function GET(req: NextRequest) {
       if (since) {
         const modifiedCards = await query(`
           SELECT id, deck_id, front, back, rationale, options, tags, ndle_subject,
+                 nmat_subject, practice_area_id, unassigned,
                  difficulty, leitner_box, user_notes, sm2, last_reviewed_at, created_at, updated_at
           FROM public.flashcards
           WHERE updated_at > $1
@@ -174,14 +177,14 @@ export async function GET(req: NextRequest) {
         `, [since]);
 
         const modifiedDecks = await query(`
-          SELECT id, title, description, category, icon, color, tags, created_at, updated_at
+          SELECT id, title, description, category, icon, color, tags, track, created_at, updated_at
           FROM public.decks
           WHERE updated_at > $1
           ORDER BY updated_at ASC
         `, [since]);
 
         const modifiedPlaylists = await query(`
-          SELECT id, title, description, deck_ids, color, icon, created_at, updated_at
+          SELECT id, title, description, deck_ids, color, icon, track, created_at, updated_at
           FROM public.playlists
           WHERE updated_at > $1
           ORDER BY updated_at ASC
@@ -253,12 +256,13 @@ export async function GET(req: NextRequest) {
 
       const cards = await query(`
         SELECT id, deck_id, front, back, rationale, options, tags, ndle_subject,
+               nmat_subject, practice_area_id, unassigned,
                difficulty, leitner_box, user_notes, sm2, last_reviewed_at, created_at, updated_at
         FROM public.flashcards
       `);
 
       const playlists = await query(`
-        SELECT id, title, description, deck_ids, color, icon, created_at, updated_at
+        SELECT id, title, description, deck_ids, color, icon, track, created_at, updated_at
         FROM public.playlists
         ORDER BY updated_at DESC
       `).catch(() => []);
@@ -328,6 +332,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await ensureTrackSchemaColumns();
     const body = await req.json();
     const { action, payload } = body;
 
@@ -339,6 +344,7 @@ export async function POST(req: NextRequest) {
 
       await withTransaction(async (client) => {
         // Upsert deck
+        const resolvedTrack = deck.track || (deck.tags?.includes('track:nmat') ? 'NMAT' : 'NDLE');
         await client.query(`
           INSERT INTO public.decks (id, title, description, category, icon, color, tags, track, updated_at)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
@@ -355,11 +361,11 @@ export async function POST(req: NextRequest) {
           deck.id,
           deck.title,
           deck.description || '',
-          deck.category || 'Clinical Nutrition',
-          deck.icon || '🥑',
+          deck.category || (resolvedTrack === 'NMAT' ? 'Verbal' : 'Clinical Nutrition'),
+          deck.icon || (resolvedTrack === 'NMAT' ? 'Calculator' : '🥑'),
           deck.color || '#7FA98B',
           JSON.stringify(deck.tags || []),
-          deck.track || (deck.tags?.includes('track:nmat') ? 'NMAT' : 'NDLE'),
+          resolvedTrack,
         ]);
 
         // Upsert flashcards if provided
@@ -368,10 +374,11 @@ export async function POST(req: NextRequest) {
             await client.query(`
               INSERT INTO public.flashcards (
                 id, deck_id, front, back, rationale, options, tags,
-                ndle_subject, difficulty, leitner_box, user_notes, sm2,
+                ndle_subject, nmat_subject, practice_area_id, unassigned,
+                difficulty, leitner_box, user_notes, sm2,
                 last_reviewed_at, updated_at
               ) VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW()
+                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW()
               ) ON CONFLICT (id) DO UPDATE SET
                 front = EXCLUDED.front,
                 back = EXCLUDED.back,
@@ -379,6 +386,9 @@ export async function POST(req: NextRequest) {
                 options = EXCLUDED.options,
                 tags = EXCLUDED.tags,
                 ndle_subject = EXCLUDED.ndle_subject,
+                nmat_subject = EXCLUDED.nmat_subject,
+                practice_area_id = EXCLUDED.practice_area_id,
+                unassigned = EXCLUDED.unassigned,
                 difficulty = EXCLUDED.difficulty,
                 leitner_box = EXCLUDED.leitner_box,
                 user_notes = EXCLUDED.user_notes,
@@ -394,6 +404,9 @@ export async function POST(req: NextRequest) {
               JSON.stringify(c.options || []),
               JSON.stringify(c.tags || []),
               c.ndleSubject || null,
+              c.nmatSubject || null,
+              c.practiceAreaId || null,
+              Boolean(c.unassigned),
               c.difficulty || 'medium',
               c.leitnerBox || 1,
               c.userNotes || '',
@@ -465,14 +478,15 @@ export async function POST(req: NextRequest) {
         await withTransaction(async (client) => {
           for (const p of playlists) {
             await client.query(`
-              INSERT INTO public.playlists (id, title, description, deck_ids, color, icon, updated_at)
-              VALUES ($1, $2, $3, $4, $5, $6, NOW())
+              INSERT INTO public.playlists (id, title, description, deck_ids, color, icon, track, updated_at)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
               ON CONFLICT (id) DO UPDATE SET
                 title = EXCLUDED.title,
                 description = EXCLUDED.description,
                 deck_ids = EXCLUDED.deck_ids,
                 color = EXCLUDED.color,
                 icon = EXCLUDED.icon,
+                track = COALESCE(EXCLUDED.track, public.playlists.track, 'NDLE'),
                 updated_at = NOW()
             `, [
               p.id,
@@ -481,6 +495,7 @@ export async function POST(req: NextRequest) {
               JSON.stringify(p.deckIds || []),
               p.color || '#7FA98B',
               p.icon || '🎵',
+              p.track || 'NDLE',
             ]);
           }
         });
@@ -565,6 +580,7 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
+    await ensureTrackSchemaColumns();
     const { searchParams } = new URL(req.url);
     const action = searchParams.get('action');
     const id = searchParams.get('id');

@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS public.decks (
   icon TEXT DEFAULT '🥑',
   color TEXT DEFAULT '#7FA98B',
   tags JSONB DEFAULT '[]'::jsonb,
+  track TEXT DEFAULT 'NDLE',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -42,6 +43,9 @@ CREATE TABLE IF NOT EXISTS public.flashcards (
   options JSONB DEFAULT '[]'::jsonb,
   tags JSONB DEFAULT '[]'::jsonb,
   ndle_subject TEXT DEFAULT NULL,
+  nmat_subject TEXT DEFAULT NULL,
+  practice_area_id TEXT DEFAULT NULL,
+  unassigned BOOLEAN DEFAULT FALSE,
   difficulty TEXT,
   leitner_box INT DEFAULT 1,
   user_notes TEXT DEFAULT '',
@@ -52,7 +56,14 @@ CREATE TABLE IF NOT EXISTS public.flashcards (
 );
 
 -- Migration helper for existing databases:
+ALTER TABLE IF EXISTS public.decks ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
 ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS ndle_subject TEXT DEFAULT NULL;
+ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS nmat_subject TEXT DEFAULT NULL;
+ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS practice_area_id TEXT DEFAULT NULL;
+ALTER TABLE IF EXISTS public.flashcards ADD COLUMN IF NOT EXISTS unassigned BOOLEAN DEFAULT FALSE;
+ALTER TABLE IF EXISTS public.playlists ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
+ALTER TABLE IF EXISTS public.cble_exam_results ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
+ALTER TABLE IF EXISTS public.cble_questions ADD COLUMN IF NOT EXISTS track TEXT DEFAULT 'NDLE';
 
 
 -- 3. PLAYLISTS TABLE
@@ -64,6 +75,7 @@ CREATE TABLE IF NOT EXISTS public.playlists (
   deck_ids JSONB DEFAULT '[]'::jsonb,
   color TEXT DEFAULT '#7FA98B',
   icon TEXT DEFAULT '🎵',
+  track TEXT DEFAULT 'NDLE',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -113,7 +125,9 @@ CREATE INDEX IF NOT EXISTS idx_decks_updated_at ON public.decks(updated_at);
 CREATE INDEX IF NOT EXISTS idx_flashcards_deck_id ON public.flashcards(deck_id);
 CREATE INDEX IF NOT EXISTS idx_flashcards_user_id ON public.flashcards(user_id);
 CREATE INDEX IF NOT EXISTS idx_flashcards_updated_at ON public.flashcards(updated_at);
+CREATE INDEX IF NOT EXISTS idx_decks_track ON public.decks(track);
 CREATE INDEX IF NOT EXISTS idx_flashcards_ndle_subject ON public.flashcards(ndle_subject);
+CREATE INDEX IF NOT EXISTS idx_flashcards_nmat_subject ON public.flashcards(nmat_subject);
 CREATE INDEX IF NOT EXISTS idx_playlists_user_id ON public.playlists(user_id);
 CREATE INDEX IF NOT EXISTS idx_study_sessions_user ON public.study_sessions(user_id, is_completed, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_study_logs_user ON public.study_logs(user_id, created_at DESC);
@@ -184,6 +198,7 @@ CREATE TABLE IF NOT EXISTS public.cble_exam_results (
   time_spent_seconds INT NOT NULL DEFAULT 0,
   user_answers JSONB NOT NULL DEFAULT '{}'::jsonb,
   category_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+  track TEXT DEFAULT 'NDLE',
   completed_at TIMESTAMPTZ DEFAULT NOW(),
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -199,6 +214,7 @@ CREATE TABLE IF NOT EXISTS public.cble_questions (
   options JSONB NOT NULL DEFAULT '[]'::jsonb,
   correct_answer TEXT NOT NULL DEFAULT 'A',
   explanation TEXT DEFAULT '',
+  track TEXT DEFAULT 'NDLE',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );

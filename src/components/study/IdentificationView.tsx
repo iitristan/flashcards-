@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, Send, CheckCircle2, AlertCircle, XCircle, ArrowRight, Tag, BookOpen, Loader2 } from 'lucide-react';
 import { Flashcard, ReviewRating, AIGradeResponse, MCExplanationResponse, getCardProgressInfo } from '@/types';
+import { isNmatDeck } from '@/types/nmat';
 import { soundEffects } from '@/lib/soundEffects';
 import { useNutriStore } from '@/lib/store/useNutriStore';
 import { FormattedCardText } from './FormattedCardText';
@@ -106,9 +107,23 @@ export const IdentificationView: React.FC<IdentificationViewProps> = ({
     };
   }, [card.id, card.front, card.back, card.rationale]);
 
+  const resolveCardContext = useCallback(() => {
+    const store = useNutriStore.getState();
+    const parentDeck = store.decks.find(d => d.id === card.deckId || d.cards?.some(c => c.id === card.id));
+    const track: 'NDLE' | 'NMAT' =
+      (Boolean(card.nmatSubject) || (parentDeck ? isNmatDeck(parentDeck) : store.currentTrack === 'NMAT'))
+        ? 'NMAT'
+        : 'NDLE';
+    const subject = track === 'NMAT'
+      ? (card.nmatSubject || (parentDeck?.category as string) || '')
+      : (card.ndleSubject || (parentDeck?.category as string) || '');
+    return { track, subject };
+  }, [card.deckId, card.id, card.nmatSubject, card.ndleSubject]);
+
   const fetchAiExplanation = useCallback(async (userChoice: string) => {
     setIsLoadingAi(true);
     try {
+      const { track, subject } = resolveCardContext();
       const res = await fetch('/api/explain-mc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -118,6 +133,8 @@ export const IdentificationView: React.FC<IdentificationViewProps> = ({
           correctAnswer: card.back,
           allOptions: [card.back, userChoice].filter(Boolean),
           rationale: card.rationale || '',
+          track,
+          subject,
           apiKey: preferences.geminiApiKey || undefined
         })
       });
@@ -152,7 +169,7 @@ export const IdentificationView: React.FC<IdentificationViewProps> = ({
     } finally {
       setIsLoadingAi(false);
     }
-  }, [card.id, card.deckId, card.front, card.back, card.rationale, preferences.geminiApiKey]);
+  }, [card.id, card.deckId, card.front, card.back, card.rationale, preferences.geminiApiKey, resolveCardContext]);
 
   const handleSubmit = useCallback(async (overrideAnswer?: string) => {
     const textToSubmit = overrideAnswer !== undefined ? overrideAnswer : inputAnswer;
@@ -161,6 +178,7 @@ export const IdentificationView: React.FC<IdentificationViewProps> = ({
     setIsSubmitting(true);
 
     try {
+      const { track, subject } = resolveCardContext();
       const response = await fetch('/api/check-answer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -169,6 +187,8 @@ export const IdentificationView: React.FC<IdentificationViewProps> = ({
           targetAnswer: card.back,
           userAnswer: textToSubmit,
           rationale: card.rationale,
+          track,
+          subject,
           apiKey: preferences.geminiApiKey || undefined
         })
       });
@@ -206,7 +226,7 @@ export const IdentificationView: React.FC<IdentificationViewProps> = ({
     } finally {
       setIsSubmitting(false);
     }
-  }, [card.front, card.back, card.rationale, inputAnswer, isSubmitting, gradeResult]);
+  }, [card.front, card.back, card.rationale, inputAnswer, isSubmitting, gradeResult, preferences.geminiApiKey, resolveCardContext]);
 
   // Auto focus input on mount
   useEffect(() => {

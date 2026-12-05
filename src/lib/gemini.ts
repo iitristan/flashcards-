@@ -11,7 +11,7 @@ const flashcardSchema = z.object({
   ),
 });
 
-const SYSTEM_PROMPT = `You are an expert educational flashcard creator and subject-matter authority. Return ONLY valid JSON, no markdown fences.
+const NDLE_SYSTEM_PROMPT = `You are an expert educational flashcard creator and clinical dietetics / biomedical authority. Return ONLY valid JSON, no markdown fences.
 Schema: { "cards": [ { "front": string, "back": string } ] }
 Rules:
 - STRICT PROHIBITION ON META-REFERENCING: NEVER start questions with phrases like:
@@ -25,13 +25,23 @@ Rules:
 - No duplicate fronts
 - Educational, factually accurate, high yield`;
 
+const NMAT_SYSTEM_PROMPT = `You are an expert NMAT (National Medical Admission Test) flashcard creator covering Verbal, Inductive Reasoning, Quantitative, Perceptual Acuity, Biology, Physics, Social Science, and Chemistry. Return ONLY valid JSON, no markdown fences.
+Schema: { "cards": [ { "front": string, "back": string } ] }
+Rules:
+- STRICT PROHIBITION ON META-REFERENCING: NEVER start questions with phrases like "According to the text..." or "Based on the passage...".
+- Formulate direct, high-yield NMAT conceptual, quantitative, formula-based, or reasoning questions.
+- front: concise, direct question, equation, analogy, or concept prompt (max 150 chars).
+- back: clear, concrete solution, formula, mechanism, or definition (max 400 chars).
+- No duplicate fronts
+- Factually accurate and focused on NMAT problem-solving`;
+
 const MODEL_CANDIDATES = [
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash'
 ];
 
-function getModel(modelName: string = MODEL_CANDIDATES[0], customApiKey?: string) {
+function getModel(modelName: string = MODEL_CANDIDATES[0], customApiKey?: string, track: 'NDLE' | 'NMAT' = 'NDLE') {
   const apiKey = customApiKey || process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured");
@@ -43,7 +53,7 @@ function getModel(modelName: string = MODEL_CANDIDATES[0], customApiKey?: string
     generationConfig: {
       responseMimeType: "application/json",
     },
-    systemInstruction: SYSTEM_PROMPT,
+    systemInstruction: track === 'NMAT' ? NMAT_SYSTEM_PROMPT : NDLE_SYSTEM_PROMPT,
   });
 }
 
@@ -64,6 +74,7 @@ export async function generateFlashcards(options: {
   rawText?: string;
   fileContent?: string;
   count?: number;
+  track?: 'NDLE' | 'NMAT';
   apiKey?: string;
 }): Promise<GeneratedFlashcard[]> {
   const count = Math.min(Math.max(options.count ?? 10, 1), 30);
@@ -93,7 +104,7 @@ export async function generateFlashcards(options: {
 
   for (const modelName of MODEL_CANDIDATES) {
     try {
-      const model = getModel(modelName, options.apiKey);
+      const model = getModel(modelName, options.apiKey, options.track || 'NDLE');
       const result = await model.generateContent(prompt);
       const text = result.response.text();
 

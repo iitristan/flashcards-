@@ -771,8 +771,10 @@ export function generateNmatReadinessReport(
     subject: string;
     isCorrect: boolean;
     timestamp?: string;
-  }> = []
+  }> = [],
+  targetPercentile: number = NMAT_TARGET_PERCENTILE
 ): NMATReadinessReport {
+  const effectiveTarget = Math.min(99, Math.max(70, targetPercentile || NMAT_TARGET_PERCENTILE));
   const nmatDecks = decks.filter((d) => isNmatDeck(d));
   const cardSubjectMap = new Map<string, NMATSubject>();
   let totalCardsTracked = 0;
@@ -869,8 +871,8 @@ export function generateNmatReadinessReport(
     let statusBadge: NMATSubjectPerformance['statusBadge'];
     if (subAttempts < 5) {
       statusBadge = { label: 'Needs Data', emoji: '📊', variant: 'neutral' };
-    } else if (estimatedPercentile >= NMAT_TARGET_PERCENTILE) {
-      statusBadge = { label: '90+ Target Met', emoji: '🎯', variant: 'success' };
+    } else if (estimatedPercentile >= effectiveTarget) {
+      statusBadge = { label: `${effectiveTarget}+ Target Met`, emoji: '🎯', variant: 'success' };
     } else if (accuracy >= 70) {
       statusBadge = { label: 'Competitive', emoji: '📈', variant: 'warning' };
     } else {
@@ -929,19 +931,19 @@ export function generateNmatReadinessReport(
     'Complete at least 10 NMAT practice items across Aptitude and Special Areas to estimate your NMAT percentile.';
 
   if (totalAttempts >= 10) {
-    if (estimatedPercentile >= NMAT_TARGET_PERCENTILE && weakestSubjects.length === 0) {
+    if (estimatedPercentile >= effectiveTarget && weakestSubjects.length === 0) {
       status = 'ready';
-      statusLabel = 'Target 90+ Percentile On Track';
+      statusLabel = `Target ${effectiveTarget}+ Percentile On Track`;
       statusEmoji = '🎯';
       statusDescription =
         'Strong balance across both Part 1 (General Aptitude) and Part 2 (Special Areas). Keep sharpening speed and accuracy.';
     } else if (estimatedPercentile >= 75) {
       status = 'approaching';
-      statusLabel = 'Competitive — Approaching 90+';
+      statusLabel = `Competitive — Approaching ${effectiveTarget}+`;
       statusEmoji = '📈';
       statusDescription =
         weakestSubjects.length > 0
-          ? `Solid baseline. Focus extra practice on ${weakestSubjects.slice(0, 2).join(' and ')} to push past the 90th percentile.`
+          ? `Solid baseline. Focus extra practice on ${weakestSubjects.slice(0, 2).join(' and ')} to push past the ${effectiveTarget}th percentile.`
           : 'Solid progress across subjects. Continue timed practice sets to boost your estimated percentile.';
     } else {
       status = 'needs_reinforcement';
@@ -954,7 +956,7 @@ export function generateNmatReadinessReport(
 
   return {
     estimatedPercentile,
-    targetPercentile: NMAT_TARGET_PERCENTILE,
+    targetPercentile: effectiveTarget,
     part1AptitudeAccuracy,
     part2ScienceAccuracy,
     overallAccuracy,

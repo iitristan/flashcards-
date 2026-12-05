@@ -1329,37 +1329,47 @@ export default function NutriboardApp() {
 
             <div className="space-y-3 py-1 text-xs text-[var(--text-muted)] leading-relaxed">
               {/* Interface Selection */}
-              <div>
-                <span className="text-[11px] font-bold text-[var(--text-main)] block mb-1.5 uppercase tracking-wider">
-                  Select Assessment Interface:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCbleInterface('mettl')}
-                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      cbleInterface === 'mettl'
-                        ? 'border-blue-600 bg-blue-500/10 text-blue-700 dark:text-blue-300 font-bold ring-2 ring-blue-500/20'
-                        : 'border-[var(--border-color)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                    }`}
-                  >
-                    <span className="block text-xs font-black">CEM / Mettl UI</span>
-                    <span className="block text-[10px] text-[var(--text-subtle)] font-medium">Official NMAT & Online Exam View</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCbleInterface('cble')}
-                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      cbleInterface === 'cble'
-                        ? 'border-[#00838f] bg-[#00838f]/10 text-[#00838f] font-bold ring-2 ring-[#00838f]/20'
-                        : 'border-[var(--border-color)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                    }`}
-                  >
-                    <span className="block text-xs font-black">PRC CBLE UI</span>
-                    <span className="block text-[10px] text-[var(--text-subtle)] font-medium">Classic PRC Examination Room</span>
-                  </button>
+              {currentTrack === 'NMAT' ? (
+                <div className="p-3 rounded-xl border border-blue-600/30 bg-blue-500/10 text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-xs font-black">CEM / Mettl Online Assessment UI</span>
+                    <span className="block text-[10px] opacity-80">Official NMAT computer-based testing interface</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white shrink-0">NMAT Mode</span>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <span className="text-[11px] font-bold text-[var(--text-main)] block mb-1.5 uppercase tracking-wider">
+                    Select Assessment Interface:
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCbleInterface('mettl')}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        cbleInterface === 'mettl'
+                          ? 'border-blue-600 bg-blue-500/10 text-blue-700 dark:text-blue-300 font-bold ring-2 ring-blue-500/20'
+                          : 'border-[var(--border-color)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      <span className="block text-xs font-black">CEM / Mettl UI</span>
+                      <span className="block text-[10px] text-[var(--text-subtle)] font-medium">Modern Online Exam View</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCbleInterface('cble')}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        cbleInterface === 'cble'
+                          ? 'border-[#00838f] bg-[#00838f]/10 text-[#00838f] font-bold ring-2 ring-[#00838f]/20'
+                          : 'border-[var(--border-color)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      <span className="block text-xs font-black">PRC CBLE UI</span>
+                      <span className="block text-[10px] text-[var(--text-subtle)] font-medium">Classic PRC Examination Room</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Item Count Selector */}
               <div>
@@ -1402,7 +1412,7 @@ export default function NutriboardApp() {
                   </span>
                 </div>
                 <p className="text-[11px] text-[var(--text-muted)] leading-normal">
-                  You are about to start a full-length {cbleItemCount}-question simulation in {cbleInterface === 'mettl' ? 'CEM Mercer Mettl' : 'PRC CBLE'} interface mode. Please ensure an uninterrupted study block.
+                  You are about to start a full-length {cbleItemCount}-question simulation in {(currentTrack === 'NMAT' || cbleInterface === 'mettl') ? 'CEM Mercer Mettl' : 'PRC CBLE'} interface mode. Please ensure an uninterrupted study block.
                 </p>
               </div>
 
@@ -1431,10 +1441,10 @@ export default function NutriboardApp() {
                 Cancel
               </button>
               <Link
-                href={`/cble?count=${cbleItemCount}&mode=${cbleInterface}&track=${currentTrack.toLowerCase()}`}
+                href={`/cble?count=${cbleItemCount}&mode=${currentTrack === 'NMAT' ? 'mettl' : cbleInterface}&track=${currentTrack.toLowerCase()}`}
                 onClick={() => setIsConfirmCBLEOpen(false)}
                 className={`px-5 py-2 rounded-xl text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 ${
-                  cbleInterface === 'mettl' ? 'bg-[#0070ba] hover:bg-[#095594]' : 'bg-[#00a2d9] hover:bg-[#0284c7]'
+                  (currentTrack === 'NMAT' || cbleInterface === 'mettl') ? 'bg-[#0070ba] hover:bg-[#095594]' : 'bg-[#00a2d9] hover:bg-[#0284c7]'
                 }`}
               >
                 <span>Begin Examination</span>

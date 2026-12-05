@@ -12,6 +12,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { Flashcard, ReviewRating, MCExplanationResponse, getCardProgressInfo } from '@/types';
+import { isNmatDeck } from '@/types/nmat';
 import { shuffleArray } from '@/lib/services/flashcardService';
 import { soundEffects } from '@/lib/soundEffects';
 import { FormattedCardText, cleanRawHtml } from './FormattedCardText';
@@ -73,10 +74,11 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
     }
 
     // Ensure 4 distinct options by pulling from other cards in the same deck first
+    const allDecks = useNutriStore.getState().decks;
+    const currentDeck = allDecks.find(d => d.id === card.deckId || d.cards?.some(c => c.id === card.id));
+    const cardIsNmat = Boolean(card.nmatSubject) || (currentDeck ? isNmatDeck(currentDeck) : useNutriStore.getState().currentTrack === 'NMAT');
+
     if (pool.length < 4) {
-      const allDecks = useNutriStore.getState().decks;
-      const currentDeck = allDecks.find(d => d.cards?.some(c => c.id === card.id));
-      
       const sameDeckAnswers = (currentDeck?.cards || [])
         .filter(c => c.id !== card.id && c.back)
         .map(c => cleanOptionLabel(c.back))
@@ -86,10 +88,10 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
       pool = Array.from(new Set([...pool, ...shuffledSame.slice(0, 4 - pool.length)]));
     }
 
-    // If still under 4, pull from other decks in the user's collection
+    // If still under 4, pull ONLY from same-track decks in the user's collection
     if (pool.length < 4) {
-      const allDecks = useNutriStore.getState().decks;
-      const otherAnswers = allDecks.flatMap(d => d.cards || [])
+      const sameTrackDecks = allDecks.filter(d => isNmatDeck(d) === cardIsNmat);
+      const otherAnswers = sameTrackDecks.flatMap(d => d.cards || [])
         .filter(c => c.id !== card.id && c.back)
         .map(c => cleanOptionLabel(c.back || ''))
         .filter(ans => ans && ans.toLowerCase() !== cleanBack.toLowerCase());
@@ -100,11 +102,17 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
 
     // Only if the entire collection has fewer than 4 cards total, add neutral educational distractors
     if (pool.length < 4) {
-      const contextualFallbacks = [
-        'None of the above',
-        'Insufficient clinical criteria provided',
-        'Requires additional diagnostic markers'
-      ];
+      const contextualFallbacks = cardIsNmat
+        ? [
+            'None of the above',
+            'Cannot be determined from the given data',
+            'All of the above'
+          ]
+        : [
+            'None of the above',
+            'Insufficient clinical criteria provided',
+            'Requires additional diagnostic markers'
+          ];
       for (const fallback of contextualFallbacks) {
         if (pool.length >= 4) break;
         if (!pool.includes(fallback) && fallback.toLowerCase() !== cleanBack.toLowerCase()) {
@@ -136,6 +144,11 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
   const fetchAiExplanation = useCallback(async (userChoice: string) => {
     setIsLoadingAi(true);
     try {
+      const store = useNutriStore.getState();
+      const parentDeck = store.decks.find(d => d.id === card.deckId || d.cards?.some(c => c.id === card.id));
+      const track = (Boolean(card.nmatSubject) || (parentDeck ? isNmatDeck(parentDeck) : store.currentTrack === 'NMAT')) ? 'NMAT' : 'NDLE';
+      const subject = track === 'NMAT' ? (card.nmatSubject || (parentDeck?.category as string)) : (card.ndleSubject || (parentDeck?.category as string));
+
       const res = await fetch('/api/explain-mc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -145,6 +158,8 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
           correctAnswer: cleanOptionLabel(card.back),
           allOptions: options,
           rationale: card.rationale || '',
+          track,
+          subject,
           apiKey: preferences.geminiApiKey || undefined
         })
       });
@@ -180,7 +195,7 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = ({
     } finally {
       setIsLoadingAi(false);
     }
-  }, [displayQuestion, card.id, card.deckId, card.back, card.rationale, options, preferences.geminiApiKey]);
+  }, [displayQuestion, card.id, card.deckId, card.back, card.rationale, card.ndleSubject, card.nmatSubject, options, preferences.geminiApiKey]);
 
   // Handle timer expiration
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { Deck, DeckCategory } from '@/types';
+import { inferNmatSubjectFromText } from '@/types/nmat';
 import { ankiImporter } from './anki';
 import { pdfImporter } from './pdf/pdfImporter';
 import { ImportResult, ImportableFileFormat, BulkImportResult } from './types';
@@ -11,7 +12,7 @@ import { parseHtmlExamText } from './html/htmlExamParser';
 export interface FilePreviewSummary {
   format: ImportableFileFormat;
   title: string;
-  category: DeckCategory;
+  category: DeckCategory | string;
   cardsCount: number;
   decksCount: number;
   error?: string;
@@ -51,15 +52,17 @@ export class ImportService {
   /**
    * Quick preview and inspection of an uploaded file without full ingestion
    */
-  public async previewFile(file: File): Promise<FilePreviewSummary> {
+  public async previewFile(file: File, track: 'NDLE' | 'NMAT' = 'NDLE'): Promise<FilePreviewSummary> {
     const format = this.detectFormat(file.name);
     const fallbackTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
+    const defaultFallbackCategory =
+      track === 'NMAT' ? inferNmatSubjectFromText(fallbackTitle, 'Verbal') : 'General Dietetics';
 
     if (format === 'unknown') {
       return {
         format: 'unknown',
         title: fallbackTitle,
-        category: 'General Dietetics',
+        category: defaultFallbackCategory,
         cardsCount: 0,
         decksCount: 0,
         error: `Unsupported file type (${file.name}). Please upload .html, .colpkg, .apkg, .pdf, .csv, .tsv, or .json.`
@@ -70,7 +73,10 @@ export class ImportService {
       try {
         const preview = await ankiImporter.previewPackage(file);
         const title = preview.decks[0]?.name || fallbackTitle;
-        const category = inferCategoryFromName(title, 'General Dietetics');
+        const category =
+          track === 'NMAT'
+            ? inferNmatSubjectFromText(title, 'Verbal')
+            : inferCategoryFromName(title, 'General Dietetics');
         return {
           format: 'anki',
           title,
@@ -83,7 +89,7 @@ export class ImportService {
         return {
           format: 'anki',
           title: fallbackTitle,
-          category: 'General Dietetics',
+          category: defaultFallbackCategory,
           cardsCount: 0,
           decksCount: 0,
           error: err instanceof Error ? err.message : 'Failed to parse Anki package archive'
@@ -316,7 +322,8 @@ export class ImportService {
     file: File,
     options?: {
       title?: string;
-      category?: DeckCategory;
+      category?: DeckCategory | string;
+      track?: 'NDLE' | 'NMAT';
       selectedDeckIds?: string[];
       onProgress?: (progress: { stage: string; progress: number; message: string }) => void;
     }
@@ -385,10 +392,11 @@ export class ImportService {
               {
                 title: castItem.title,
                 description: castItem.description || `Imported deck with ${castItem.cards.length} cards.`,
-                category: castItem.category || options?.category || 'General Dietetics',
+                category: castItem.category || options?.category || (options?.track === 'NMAT' ? 'Verbal' : 'General Dietetics'),
                 icon: castItem.icon || 'Sparkles',
                 color: castItem.color || '#FF9A76',
-                tags: castItem.tags || ['Imported']
+                tags: castItem.tags || (options?.track === 'NMAT' ? ['Imported', 'NMAT', 'track:nmat'] : ['Imported']),
+                track: options?.track,
               },
               castItem.cards as Parameters<typeof deckService.createDeck>[1]
             );
@@ -428,7 +436,7 @@ export class ImportService {
       const text = await file.text();
       const deck = await deckService.importDeckFromCsvOrTsv(
         options?.title || file.name.replace(/\.[^/.]+$/, ''),
-        options?.category || 'General Dietetics',
+        options?.category || (options?.track === 'NMAT' ? 'Verbal' : 'General Dietetics'),
         text
       );
       return {

@@ -8,6 +8,7 @@ export interface GenerateCardsRequest {
   rawText?: string;
   fileContent?: string;
   count?: number;
+  track?: 'NDLE' | 'NMAT';
 }
 
 export interface GenerateCardsResponse {
@@ -25,6 +26,8 @@ export interface MCExplanationRequest {
   allOptions?: string[];
   rationale?: string;
   studentReasoning?: string;
+  track?: 'NDLE' | 'NMAT';
+  subject?: string;
   apiKey?: string;
   cacheOnly?: boolean;
 }

@@ -165,13 +165,14 @@ export function useBoardReadiness() {
   }, [currentTrack, decks, reviewLogs, cbleAttempts]);
 
   // NMAT Report (strictly NMAT decks & 8 NMAT subjects)
+  const preferences = useNutriStore((s) => s.preferences);
   const nmatReport: NMATReadinessReport = useMemo(() => {
     if (currentTrack !== "NMAT") {
-      return generateNmatReadinessReport([], [], []);
+      return generateNmatReadinessReport([], [], [], preferences.nmatTargetPercentile ?? 90);
     }
-    const nmatAttempts = cbleAttempts.filter((a) => a.track === "nmat");
-    return generateNmatReadinessReport(decks, reviewLogs, nmatAttempts);
-  }, [currentTrack, decks, reviewLogs, cbleAttempts]);
+    const nmatAttempts = cbleAttempts.filter((a) => (a.track || "").toLowerCase() === "nmat");
+    return generateNmatReadinessReport(decks, reviewLogs, nmatAttempts, preferences.nmatTargetPercentile ?? 90);
+  }, [currentTrack, decks, reviewLogs, cbleAttempts, preferences.nmatTargetPercentile]);
 
   // Count unclassified cards strictly within NDLE decks (never NMAT decks)
   const unclassifiedCardsCount = useMemo(() => {

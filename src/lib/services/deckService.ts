@@ -36,7 +36,7 @@ export interface IDeckService {
   exportDeckToCsv(deckId: string): Promise<string>;
   importDeckFromJson(jsonString: string): Promise<Deck>;
   importDecksFromJson(jsonString: string): Promise<Deck[]>;
-  importDeckFromCsvOrTsv(title: string, category: DeckCategory, text: string): Promise<Deck>;
+  importDeckFromCsvOrTsv(title: string, category: DeckCategory | string, text: string): Promise<Deck>;
   importMultipleDecks(decks: Deck[]): Promise<Deck[]>;
   setAllDecks(decks: Deck[]): Promise<void>;
   setAllPlaylists(playlists: DeckPlaylist[]): Promise<void>;
@@ -647,7 +647,7 @@ class IndexedDbDeckService implements IDeckService {
     }
   }
 
-  public async importDeckFromCsvOrTsv(title: string, category: DeckCategory, text: string): Promise<Deck> {
+  public async importDeckFromCsvOrTsv(title: string, category: DeckCategory | string, text: string): Promise<Deck> {
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (lines.length === 0) {
       throw new Error('Import text is empty');
